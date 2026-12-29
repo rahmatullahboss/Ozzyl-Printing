@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Mudron Print Agent (Cross-platform Node.js 22+)
+ * Ozil Printing Agent (Cross-platform Node.js 22+)
  * Usage:
- *   node mudron-agent.mjs --server http://localhost:3000 --code ABC123
- *   node mudron-agent.mjs --server http://localhost:3000   (after first pairing)
+ *   node ozil-agent.mjs --server http://localhost:3000 --code ABC123
+ *   node ozil-agent.mjs --server http://localhost:3000   (after first pairing)
  */
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -13,9 +13,9 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 const AGENT_VERSION = '1.4.0';
-const CONFIG_DIR = path.join(os.homedir(), '.mudron-agent');
+const CONFIG_DIR = path.join(os.homedir(), '.ozil-print-agent');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
-const TEMP_JOB_DIR = path.join(os.tmpdir(), 'mudron-jobs');
+const TEMP_JOB_DIR = path.join(os.tmpdir(), 'ozil-print-jobs');
 
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
 fs.mkdirSync(TEMP_JOB_DIR, { recursive: true });
@@ -26,7 +26,7 @@ function parseArg(flag) {
 }
 
 const defaultServer = '__SERVER_URL__'.startsWith('__') ? 'http://localhost:3000' : '__SERVER_URL__';
-const serverUrl = (parseArg('--server') || process.env.MUDRON_API || defaultServer).replace(/\/$/, '');
+const serverUrl = (parseArg('--server') || process.env.OZIL_API || defaultServer).replace(/\/$/, '');
 const pairingCodeArg = parseArg('--code') || process.argv[2];
 
 function loadConfig() {
@@ -66,7 +66,6 @@ async function discoverLocalPrinters() {
       return [];
     }
   }
-  // macOS / Linux CUPS discovery fallback
   try {
     const { stdout } = await execFileAsync('lpstat', ['-p']);
     return stdout
@@ -81,7 +80,7 @@ async function discoverLocalPrinters() {
   } catch {
     return [
       {
-        Name: 'Mudron Virtual Printer (Local Test)',
+        Name: 'Ozil Virtual Printer (Local Test)',
         DriverName: 'Node.js Loopback Printer',
         PortName: 'USB001',
         PrinterStatus: 'Normal',
@@ -134,7 +133,7 @@ async function printJobLocally(job, localPath) {
   settings.push(`${Math.max(1, Number(job.copies) || 1)}x`);
 
   if (process.platform === 'win32') {
-    const sumatra = path.join(process.env.APPDATA || '', 'MudronAgent', 'SumatraPDF.exe');
+    const sumatra = path.join(process.env.APPDATA || '', 'OzilPrintAgent', 'SumatraPDF.exe');
     if (fs.existsSync(sumatra)) {
       await execFileAsync(sumatra, [
         '-print-to',
@@ -147,7 +146,6 @@ async function printJobLocally(job, localPath) {
       return;
     }
   }
-  // Safe local test mode if physical printer/SumatraPDF is not present
   console.log(`[DRY-RUN / PRINT] SumatraPDF.exe -print-to "${job.printerName}" -print-settings "${settings.join(',')}" -silent "${localPath}"`);
   await new Promise((r) => setTimeout(r, 900));
 }
@@ -156,7 +154,7 @@ async function run() {
   let config = loadConfig();
   if (!config || !config.agentToken || (pairingCodeArg && /^[A-Za-z0-9]{6}$/.test(pairingCodeArg))) {
     if (!pairingCodeArg) {
-      console.error('Usage: node mudron-agent.mjs --server <URL> --code <6-CHAR-CODE>');
+      console.error('Usage: node ozil-agent.mjs --server <URL> --code <6-CHAR-CODE>');
       process.exit(1);
     }
     config = await pair(pairingCodeArg);
@@ -164,10 +162,10 @@ async function run() {
 
   const headers = {
     Authorization: `Bearer ${config.agentToken}`,
-    'X-Mudron-Agent-Token': config.agentToken,
+    'X-Ozil-Agent-Token': config.agentToken,
   };
 
-  console.log(`Mudron Agent v${AGENT_VERSION} connected to ${config.serverUrl} as ${config.hostname}`);
+  console.log(`Ozil Printing Agent v${AGENT_VERSION} connected to ${config.serverUrl} as ${config.hostname}`);
   let lastHeartbeat = 0;
 
   setInterval(async () => {

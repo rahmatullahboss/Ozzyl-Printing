@@ -1,0 +1,109 @@
+name: Build Ozil Windows Print Agent
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'agent/**'
+      - '.github/workflows/build-windows-agent.yml'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'GitHub Release tag to publish to'
+        required: false
+        default: 'agent-latest'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare build directory
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-agent | Out-Null
+          New-Item -ItemType Directory -Force -Path dist-agent\bundle | Out-Null
+
+      - name: Download SumatraPDF 64-bit printing engine
+        shell: pwsh
+        run: |
+          $url = "https://www.sumatrapdfreader.org/dl/rel/3.5.2/SumatraPDF-3.5.2-64.zip"
+          Invoke-WebRequest -Uri $url -OutFile dist-agent\sumatra.zip -UseBasicParsing
+          Expand-Archive -Path dist-agent\sumatra.zip -DestinationPath dist-agent\sumatra -Force
+          $exe = Get-ChildItem -Path dist-agent\sumatra -Filter "SumatraPDF*.exe" | Select-Object -First 1
+          Copy-Item -LiteralPath $exe.FullName -Destination dist-agent\bundle\SumatraPDF.exe -Force
+
+      - name: Bake production server URL into agent (if APP_URL secret/var is set)
+        shell: pwsh
+        env:
+          PROD_SERVER_URL: ${{ vars.OZIL_SERVER_URL || secrets.OZIL_SERVER_URL }}
+        run: |
+          $script = Get-Content -LiteralPath agent\ozil-agent.ps1 -Raw -Encoding UTF8
+          if (-not [string]::IsNullOrWhiteSpace($env:PROD_SERVER_URL)) {
+            $cleanUrl = $env:PROD_SERVER_URL.TrimEnd('/')
+            $script = $script.Replace('__SERVER_URL__', $cleanUrl)
+            Write-Host "Configured server URL: $cleanUrl"
+          } else {
+            Write-Host "OZIL_SERVER_URL not set; agent will prompt for server URL or default cleanly."
+          }
+          Set-Content -LiteralPath dist-agent\ozil-agent-build.ps1 -Value $script -Encoding UTF8
+
+      - name: Compile standalone Ozil-Print-Agent.exe via ps2exe
+        shell: pwsh
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module -Name ps2exe -Scope CurrentUser -Force
+          Import-Module ps2exe
+          Invoke-ps2exe `
+            -inputFile dist-agent\ozil-agent-build.ps1 `
+            -outputFile dist-agent\bundle\Ozil-Print-Agent-v1.4.0.exe `
+            -noConsole `
+            -title "Ozil Printing Agent" `
+            -product "Ozil Printing" `
+            -company "Ozil" `
+            -version "1.4.0.0" `
+            -description "Ozil Printing Windows QR Print Agent"
+          Copy-Item -LiteralPath dist-agent\bundle\Ozil-Print-Agent-v1.4.0.exe -Destination dist-agent\Ozil-Print-Agent-v1.4.0.exe -Force
+
+      - name: Package Windows ZIP bundle (Agent EXE + SumatraPDF + Installer + Scripts)
+        shell: pwsh
+        run: |
+          Copy-Item -LiteralPath agent\Install-OzilAgent.bat -Destination dist-agent\bundle\ -Force
+          Copy-Item -LiteralPath agent\ozil-agent.ps1 -Destination dist-agent\bundle\ -Force
+          Copy-Item -LiteralPath agent\ozil-agent.mjs -Destination dist-agent\bundle\ -Force
+          Copy-Item -LiteralPath agent\README.md -Destination dist-agent\bundle\ -Force
+          Compress-Archive -Path dist-agent\bundle\* -DestinationPath dist-agent\Ozil-Windows-Agent-v1.4.0.zip -Force
+
+      - name: Upload GitHub Actions build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ozil-Windows-Agent
+          path: |
+            dist-agent/Ozil-Print-Agent-v1.4.0.exe
+            dist-agent/Ozil-Windows-Agent-v1.4.0.zip
+          retention-days: 90
+
+      - name: Publish or update GitHub Release (direct download URL)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || 'agent-latest' }}
+          name: "Ozil Printing — Windows Print Agent (v1.4.0)"
+          body: |
+            ### ওজিল প্রিন্টিং (Ozil Printing) — Windows 10/11 (64-bit) এজেন্ট
+
+            - **Ozil-Print-Agent-v1.4.0.exe** — সরাসরি চালু করার সিঙ্গেল Windows এক্সিকিউটেবল।
+            - **Ozil-Windows-Agent-v1.4.0.zip** — পূর্ণ প্যাকেজ (এজেন্ট `.exe`, `SumatraPDF.exe`, `Install-OzilAgent.bat`, `ozil-agent.ps1`, `ozil-agent.mjs`)।
+
+            > নোট: সফটওয়্যারটি বিনামূল্যে ডাউনলোড ও ইনস্টল করা যাবে। তবে প্রিন্টার পেয়ার করে অটো প্রিন্টিং চালু করতে ড্যাশবোর্ডে সক্রিয় সাবস্ক্রিপশন ও ৬ অক্ষরের পেয়ারিং কোড আবশ্যক।
+          files: |
+            dist-agent/Ozil-Print-Agent-v1.4.0.exe
+            dist-agent/Ozil-Windows-Agent-v1.4.0.zip
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

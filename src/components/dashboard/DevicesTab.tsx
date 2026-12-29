@@ -69,8 +69,8 @@ export function DevicesTab({
   const hasOnlinePc = Boolean(primaryComputer?.online);
 
   const cliPairingCommand = pairingCode
-    ? `node mudron-agent.mjs --server ${serverOrigin} --code ${pairingCode.code}`
-    : `node mudron-agent.mjs --server ${serverOrigin} --code <PAIRING_CODE>`;
+    ? `node ozil-agent.mjs --server ${serverOrigin} --code ${pairingCode.code}`
+    : `node ozil-agent.mjs --server ${serverOrigin} --code <PAIRING_CODE>`;
 
   const handleGenerateCode = async () => {
     setBusy(true);
@@ -159,7 +159,7 @@ export function DevicesTab({
             type="button"
             disabled={busy}
             onClick={handleGenerateCode}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-[14px] font-semibold text-white bg-[#1a56db] hover:bg-[#1342ab] rounded-md cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-[14px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] rounded-lg cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>কম্পিউটার যুক্ত করুন</span>
@@ -200,63 +200,63 @@ export function DevicesTab({
       )}
 
       {/* Real Windows Agent Downloads */}
-      <div className="bg-white border border-[#111318]/12 rounded-xl p-5 space-y-4">
+      <div className="bg-white border border-[#0f1f1b]/12 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h3 className="text-[16px] font-bold text-[#111318] m-0">
-              Mudron Windows Print Agent ডাউনলোড
+            <h3 className="text-[16px] font-bold text-[#0f1f1b] m-0">
+              Ozil Printing Windows Agent ডাউনলোড
             </h3>
-            <p className="text-[13px] text-[#111318]/65 m-0 mt-1 max-w-2xl">
+            <p className="text-[13px] text-[#4b5b56] m-0 mt-1 max-w-2xl">
               যেকোনো কেউ বিনামূল্যে ডাউনলোড ও ইনস্টল করতে পারবেন, তবে পেয়ার করে প্রিন্টিং চালু করতে সক্রিয় সাবস্ক্রিপশন ও ৬ অক্ষরের পেয়ারিং কোড আবশ্যক।
             </p>
           </div>
-          <div className="text-[13px] font-semibold tabular-nums text-[#1a56db] whitespace-nowrap">
+          <div className="text-[13px] font-semibold tabular-nums text-[#0d7a5f] whitespace-nowrap">
             {toBnDigits(licensedDevices)}টির মধ্যে {toBnDigits(activePrintersCount)}টি প্রিন্টার চালু · {formatBdt(MONTHLY_RATE_PER_DEVICE)}/মাস
           </div>
         </div>
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <a
-            href="/api/agent/download/zip"
-            className="flex items-start gap-3 p-3.5 rounded-lg bg-[#111318] text-white hover:bg-[#111318]/90 transition-colors"
+            href="/api/agent/download/exe"
+            className="flex items-start gap-3 p-3.5 rounded-lg bg-[#0d7a5f] text-white hover:bg-[#095f4a] transition-colors"
           >
-            <Download className="w-5 h-5 text-[#ffe01b] shrink-0 mt-0.5" />
+            <Download className="w-5 h-5 text-white shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <div className="text-[14px] font-bold">Windows অ্যাপ (.exe)</div>
+              <div className="font-mono text-[11px] text-white/80 truncate">Ozil-Print-Agent-v1.4.0.exe</div>
+            </div>
+          </a>
+
+          <a
+            href="/api/agent/download/zip"
+            className="flex items-start gap-3 p-3.5 rounded-lg bg-[#0f1f1b] text-white hover:bg-[#0f1f1b]/90 transition-colors"
+          >
+            <Download className="w-5 h-5 text-[#6ee7b7] shrink-0 mt-0.5" />
             <div className="min-w-0">
               <div className="text-[14px] font-bold">পূর্ণ প্যাকেজ (.zip)</div>
-              <div className="font-mono text-[11px] text-white/70 truncate">Mudron-Agent-v1.4.0.zip</div>
+              <div className="font-mono text-[11px] text-white/75 truncate">Ozil-Windows-Agent-v1.4.0.zip</div>
             </div>
           </a>
 
           <a
             href="/api/agent/download/bat"
-            className="flex items-start gap-3 p-3.5 rounded-lg bg-[#fafaf8] border border-[#111318]/18 text-[#111318] hover:bg-[#f0f0ec] transition-colors"
+            className="flex items-start gap-3 p-3.5 rounded-lg bg-[#f6f8f7] border border-[#0f1f1b]/15 text-[#0f1f1b] hover:bg-[#ecf7f3] transition-colors"
           >
-            <Download className="w-5 h-5 text-[#1a56db] shrink-0 mt-0.5" />
+            <Download className="w-5 h-5 text-[#0d7a5f] shrink-0 mt-0.5" />
             <div className="min-w-0">
               <div className="text-[14px] font-bold">One-Click ইনস্টলার</div>
-              <div className="font-mono text-[11px] text-[#111318]/60 truncate">Install-MudronAgent.bat</div>
-            </div>
-          </a>
-
-          <a
-            href="/api/agent/download/ps1"
-            className="flex items-start gap-3 p-3.5 rounded-lg bg-[#fafaf8] border border-[#111318]/18 text-[#111318] hover:bg-[#f0f0ec] transition-colors"
-          >
-            <Monitor className="w-5 h-5 text-[#1a56db] shrink-0 mt-0.5" />
-            <div className="min-w-0">
-              <div className="text-[14px] font-bold">Windows GUI এজেন্ট</div>
-              <div className="font-mono text-[11px] text-[#111318]/60 truncate">mudron-agent.ps1</div>
+              <div className="font-mono text-[11px] text-[#4b5b56] truncate">Install-OzilAgent.bat</div>
             </div>
           </a>
 
           <a
             href="/api/agent/download-script"
-            className="flex items-start gap-3 p-3.5 rounded-lg bg-[#fafaf8] border border-[#111318]/18 text-[#111318] hover:bg-[#f0f0ec] transition-colors"
+            className="flex items-start gap-3 p-3.5 rounded-lg bg-[#f6f8f7] border border-[#0f1f1b]/15 text-[#0f1f1b] hover:bg-[#ecf7f3] transition-colors"
           >
-            <Terminal className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+            <Terminal className="w-5 h-5 text-[#0d7a5f] shrink-0 mt-0.5" />
             <div className="min-w-0">
               <div className="text-[14px] font-bold">Node.js এজেন্ট</div>
-              <div className="font-mono text-[11px] text-[#111318]/60 truncate">mudron-agent.mjs</div>
+              <div className="font-mono text-[11px] text-[#4b5b56] truncate">ozil-agent.mjs</div>
             </div>
           </a>
         </div>
@@ -419,14 +419,14 @@ export function DevicesTab({
           )}
         </div>
 
-        {/* Interactive Mudron Windows Desktop / Taskbar Tray Preview */}
+        {/* Interactive Ozil Printing Windows Desktop / Taskbar Tray Preview */}
         {showTrayPreview && (
-          <aside className="bg-[#f3f4f6] border border-[#111318]/20 rounded-xl overflow-hidden self-start shadow-xs">
+          <aside className="bg-[#f3f5f4] border border-[#0f1f1b]/18 rounded-xl overflow-hidden self-start shadow-xs">
             {/* Windows-style titlebar */}
-            <div className="bg-white border-b border-[#111318]/12 px-3.5 py-2.5 flex items-center justify-between text-[12px]">
-              <div className="flex items-center gap-2 font-semibold text-[#111318]">
-                <span className="inline-block w-2.5 h-2.5 rounded-sm bg-[#1a56db]" />
-                <span>Mudron Print Agent (প্রিভিউ)</span>
+            <div className="bg-white border-b border-[#0f1f1b]/10 px-3.5 py-2.5 flex items-center justify-between text-[12px]">
+              <div className="flex items-center gap-2 font-semibold text-[#0f1f1b]">
+                <span className="inline-block w-2.5 h-2.5 rounded-sm bg-[#0d7a5f]" />
+                <span>Ozil Printing Agent (প্রিভিউ)</span>
               </div>
               <span className="font-mono text-[#111318]/45">—  □  ×</span>
             </div>

@@ -71,7 +71,7 @@ function extractAgentToken(req: express.Request): string {
   if (auth.toLowerCase().startsWith('bearer ')) {
     return auth.slice(7).trim();
   }
-  return (req.get('x-mudron-agent-token') || '').trim();
+  return (req.get('x-ozil-agent-token') || req.get('x-mudron-agent-token') || '').trim();
 }
 
 function authenticateAgentComputer(
@@ -105,7 +105,7 @@ function authenticateAgentComputer(
 function buildOrderPrintCommand(order: PrintOrder): string | undefined {
   if (!order.assignedPrinterName) return undefined;
   const ext = path.extname(order.fileName) || '.pdf';
-  const tempPath = `%TEMP%\\mudron-jobs\\token-${order.tokenNumber}-${order.id}${ext}`;
+  const tempPath = `%TEMP%\\OzilPrintJobs\\token-${order.tokenNumber}-${order.id}${ext}`;
   return formatSumatraCommandPreview({
     printerName: order.assignedPrinterName,
     filePath: tempPath,
@@ -379,7 +379,7 @@ app.post('/api/auth/login', (req, res) => {
       slug,
       name: shopName,
       ownerName: body.name?.trim() || 'দোকান মালিক',
-      ownerEmail: body.email?.trim() || `${slug}@mudron.local`,
+      ownerEmail: body.email?.trim() || `${slug}@ozilprinting.local`,
       phone,
       address,
       autoPrint: false,
@@ -523,7 +523,7 @@ app.get('/api/orders/:orderId', (req, res) => {
   const queueAhead = getQueueAheadCount(order, db.orders);
   res.json({
     order,
-    shopName: shop?.name ?? 'মুদ্রণ দোকান',
+    shopName: shop?.name ?? 'ওজিল প্রিন্টিং দোকান',
     shopPhone: shop?.phone ?? '',
     shopAddress: shop?.address ?? '',
     queueAhead,
@@ -1140,7 +1140,7 @@ app.get('/api/agent/jobs/:orderId/file', (req, res) => {
 
   res.setHeader('Content-Type', fileRecord.mimeType || 'application/octet-stream');
   res.setHeader('Content-Length', String(fileRecord.buffer.length));
-  res.setHeader('X-Mudron-Sha256', fileRecord.sha256);
+  res.setHeader('X-Ozil-Sha256', fileRecord.sha256);
   res.setHeader('Cache-Control', 'no-store');
   res.send(fileRecord.buffer);
 });
@@ -1225,15 +1225,27 @@ app.post('/api/agent/jobs/:orderId/status', (req, res) => {
   res.json({ ok: true, order, fileDeleted: order.fileDeleted });
 });
 
+app.get('/api/agent/download/exe', (_req, res) => {
+  const repo = (process.env.GITHUB_REPO || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
+  const tag = (process.env.GITHUB_RELEASE_TAG || 'agent-latest').trim();
+  if (repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+    const releaseUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/Ozil-Print-Agent-v1.4.0.exe`;
+    res.redirect(302, releaseUrl);
+    return;
+  }
+  // Fallback seamlessly to the ready-to-run Windows package until GITHUB_REPO is configured
+  res.redirect(302, '/api/agent/download/zip');
+});
+
 app.get('/api/agent/download/zip', (req, res) => {
   const origin = getRequestOrigin(req);
-  const files = ['Install-MudronAgent.bat', 'mudron-agent.ps1', 'mudron-agent.mjs', 'README.md'];
+  const files = ['Install-OzilAgent.bat', 'ozil-agent.ps1', 'ozil-agent.mjs', 'README.md'];
   const entries: Array<{ name: string; content: Buffer }> = [];
   for (const fileName of files) {
     const fullPath = path.join(AGENT_DIR, fileName);
     if (!fs.existsSync(fullPath)) continue;
     const content = fs.readFileSync(fullPath, 'utf8').replaceAll('__SERVER_URL__', origin);
-    entries.push({ name: `Mudron-Windows-Agent/${fileName}`, content: Buffer.from(content, 'utf8') });
+    entries.push({ name: `Ozil-Windows-Agent/${fileName}`, content: Buffer.from(content, 'utf8') });
   }
 
   if (entries.length === 0) {
@@ -1243,7 +1255,7 @@ app.get('/api/agent/download/zip', (req, res) => {
 
   const zipBuffer = buildZipArchive(entries);
   res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', 'attachment; filename="Mudron-Windows-Agent-v1.4.0.zip"');
+  res.setHeader('Content-Disposition', 'attachment; filename="Ozil-Windows-Agent-v1.4.0.zip"');
   res.setHeader('Content-Length', String(zipBuffer.length));
   res.send(zipBuffer);
 });
@@ -1252,8 +1264,8 @@ app.get('/api/agent/download/ps1', (req, res) => {
   sendAgentTemplate(
     req,
     res,
-    'mudron-agent.ps1',
-    'mudron-agent.ps1',
+    'ozil-agent.ps1',
+    'ozil-agent.ps1',
     'text/plain; charset=utf-8',
   );
 });
@@ -1262,8 +1274,8 @@ app.get('/api/agent/download/bat', (req, res) => {
   sendAgentTemplate(
     req,
     res,
-    'Install-MudronAgent.bat',
-    'Install-MudronAgent.bat',
+    'Install-OzilAgent.bat',
+    'Install-OzilAgent.bat',
     'application/x-bat; charset=utf-8',
   );
 });
@@ -1272,8 +1284,8 @@ app.get('/api/agent/download-script', (req, res) => {
   sendAgentTemplate(
     req,
     res,
-    'mudron-agent.mjs',
-    'mudron-agent.mjs',
+    'ozil-agent.mjs',
+    'ozil-agent.mjs',
     'application/javascript; charset=utf-8',
   );
 });
@@ -1283,7 +1295,7 @@ app.get('/api/agent/download/readme', (req, res) => {
     req,
     res,
     'README.md',
-    'Mudron-Agent-README.md',
+    'Ozil-Agent-README.md',
     'text/markdown; charset=utf-8',
   );
 });
@@ -1417,11 +1429,11 @@ async function startServer(): Promise<void> {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Mudron server running on http://localhost:${PORT}`);
+    console.log(`Ozil Printing server running on http://localhost:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start Mudron server:', err);
+  console.error('Failed to start Ozil Printing server:', err);
   process.exit(1);
 });

@@ -26,7 +26,7 @@ import type {
 } from '../shared/types.ts';
 import { api } from '../utils/api.ts';
 import { playNewOrderChime } from '../utils/sound.ts';
-import { MudronLogo } from './MudronLogo.tsx';
+import { OzilLogo } from './OzilLogo.tsx';
 import { BillingTab } from './dashboard/BillingTab.tsx';
 import { DevicesTab } from './dashboard/DevicesTab.tsx';
 import { OrdersTab } from './dashboard/OrdersTab.tsx';
@@ -163,14 +163,14 @@ export function ShopDashboard({
         />
       )}
 
-      {/* Left Sidebar mirroring real mudron.org dashboard */}
+      {/* Left Sidebar for Ozil Printing dashboard */}
       <aside
-        className={`no-print fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-white border-r border-[#111318]/12 flex flex-col transition-transform lg:translate-x-0 ${
+        className={`no-print fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-white border-r border-[#0f1f1b]/10 flex flex-col transition-transform lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="h-16 px-5 border-b border-[#111318]/10 flex items-center justify-between">
-          <MudronLogo size="sm" onClick={onExitToHome} />
+        <div className="h-16 px-5 border-b border-[#0f1f1b]/10 flex items-center justify-between">
+          <OzilLogo size="sm" onClick={onExitToHome} />
           <button
             type="button"
             className="lg:hidden p-1.5 rounded-md hover:bg-[#111318]/5 cursor-pointer"
@@ -195,8 +195,8 @@ export function ShopDashboard({
                 }}
                 className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-[14px] font-semibold cursor-pointer transition-colors ${
                   active
-                    ? 'bg-[#1a56db] text-white'
-                    : 'text-[#111318]/75 hover:bg-[#111318]/5 hover:text-[#111318]'
+                    ? 'bg-[#0d7a5f] text-white'
+                    : 'text-[#4b5b56] hover:bg-[#0f1f1b]/5 hover:text-[#0f1f1b]'
                 }`}
               >
                 <span className="flex items-center gap-3 whitespace-nowrap">
@@ -205,8 +205,8 @@ export function ShopDashboard({
                 </span>
                 {item.id === 'orders' && pendingCount > 0 && (
                   <span
-                    className={`font-mono tabular-nums text-[12px] font-bold px-2 py-0.5 rounded-full ${
-                      active ? 'bg-[#ffe01b] text-[#111318]' : 'bg-[#fef3c7] text-[#92400e]'
+                    className={`tabular-nums text-[12px] font-bold px-2 py-0.5 rounded-full ${
+                      active ? 'bg-white text-[#0d7a5f]' : 'bg-[#ecf7f3] text-[#0d7a5f]'
                     }`}
                   >
                     {toBnDigits(pendingCount)}
@@ -256,7 +256,7 @@ export function ShopDashboard({
           <button
             type="button"
             onClick={() => onOpenCustomerPortal(shop.slug)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#111318] bg-[#ffe01b] hover:bg-[#facc15] border border-[#111318]/20 rounded-md cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-white bg-[#0f1f1b] hover:bg-[#0f1f1b]/88 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
           >
             <ExternalLink className="w-4 h-4" />
             <span>গ্রাহক অর্ডার লিংক</span>

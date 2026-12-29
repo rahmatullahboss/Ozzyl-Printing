@@ -55,7 +55,7 @@ export function OrdersTab({
     const ext = order.fileName.includes('.') ? order.fileName.slice(order.fileName.lastIndexOf('.')) : '.pdf';
     return formatSumatraCommandPreview({
       printerName: order.assignedPrinterName,
-      filePath: `%TEMP%\\mudron-jobs\\token-${order.tokenNumber}-${order.id}${ext}`,
+      filePath: `%TEMP%\\OzilPrintJobs\\token-${order.tokenNumber}-${order.id}${ext}`,
       copies: order.copies,
       colorMode: order.colorMode,
       paperSize: order.paperSize,

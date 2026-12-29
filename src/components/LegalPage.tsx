@@ -5,18 +5,18 @@ interface LegalPageProps {
 export function LegalPage({ mode }: LegalPageProps) {
   const isTerms = mode === 'terms';
   return (
-    <div className="paper-grid py-14">
+    <div className="bg-[#f6f8f7] py-14">
       <div className="max-w-3xl mx-auto px-5 space-y-8">
         <div>
-          <p className="text-[14px] font-semibold text-[#1a56db] m-0">
+          <p className="text-[14px] font-semibold text-[#0d7a5f] m-0">
             {isTerms ? 'শর্তাবলি' : 'গোপনীয়তা নীতি'}
           </p>
-          <h1 className="text-[clamp(2rem,3.4vw,2.6rem)] font-bold tracking-tight text-[#111318] mt-1 mb-2">
+          <h1 className="text-[clamp(2rem,3.4vw,2.6rem)] font-bold tracking-tight text-[#0f1f1b] mt-1 mb-2">
             {isTerms ? 'ব্যবহারের শর্তাবলি' : 'গোপনীয়তা ও ফাইল সুরক্ষা নীতি'}
           </h1>
-          <p className="text-[15px] text-[#111318]/65 m-0">
+          <p className="text-[15px] text-[#4b5b56] m-0">
             {isTerms
-              ? 'মুদ্রণ (Mudron) ব্যবহার করলে আপনি নিচের শর্তগুলোতে সম্মত হচ্ছেন।'
+              ? 'ওজিল প্রিন্টিং (Ozil Printing) ব্যবহার করলে আপনি নিচের শর্তগুলোতে সম্মত হচ্ছেন।'
               : 'গ্রাহকের NID, সার্টিফিকেট ও সংবেদনশীল ডকুমেন্ট সুরক্ষাই আমাদের সর্বোচ্চ অগ্রাধিকার।'}
           </p>
         </div>
@@ -27,7 +27,7 @@ export function LegalPage({ mode }: LegalPageProps) {
               <section>
                 <h2 className="text-[19px] font-bold text-[#111318] mb-2 mt-0">১. সেবাটি কী</h2>
                 <p className="m-0">
-                  মুদ্রণ প্রিন্ট ও ফটোকপি দোকানের জন্য একটি সফটওয়্যার সেবা। গ্রাহক দোকানের QR কোড দিয়ে ফাইল পাঠায় ও পেমেন্ট করে, আর দোকানের কম্পিউটারে চলা প্রিন্ট এজেন্ট ফাইলটি সঠিক প্রিন্টারে ছাপে।
+                  ওজিল প্রিন্টিং প্রিন্ট ও ফটোকপি দোকানের জন্য একটি সফটওয়্যার সেবা। গ্রাহক দোকানের QR কোড দিয়ে ফাইল পাঠায় ও পেমেন্ট করে, আর দোকানের কম্পিউটারে চলা প্রিন্ট এজেন্ট ফাইলটি সঠিক প্রিন্টারে ছাপে।
                 </p>
               </section>
               <section>

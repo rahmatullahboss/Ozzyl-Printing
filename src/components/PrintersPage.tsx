@@ -7,23 +7,23 @@ interface PrintersPageProps {
 
 export function PrintersPage({ onOpenGuide }: PrintersPageProps) {
   return (
-    <div className="paper-grid py-14">
+    <div className="bg-[#f6f8f7] py-14">
       <div className="max-w-5xl mx-auto px-5 space-y-10">
         <div className="space-y-3">
-          <p className="text-[14px] font-semibold text-[#1a56db] m-0">প্রিন্টার তালিকা</p>
-          <h1 className="text-[clamp(2rem,3.6vw,3rem)] font-bold tracking-tight text-[#111318] m-0">
+          <p className="text-[14px] font-semibold text-[#0d7a5f] m-0">প্রিন্টার তালিকা</p>
+          <h1 className="text-[clamp(2rem,3.6vw,3rem)] font-bold tracking-tight text-[#0f1f1b] m-0">
             যেকোনো Windows-সমর্থিত প্রিন্টারেই চলে
           </h1>
-          <p className="text-[17px] text-[#111318]/75 m-0 max-w-2xl">
-            Word বা PDF থেকে প্রিন্ট দেওয়া গেলে আপনার মেশিন মুদ্রণের সাথে কাজ করবে। নিচে বাংলাদেশের দোকানগুলোতে সবচেয়ে প্রচলিত কিছু মডেল দেওয়া হলো।
+          <p className="text-[17px] text-[#4b5b56] m-0 max-w-2xl">
+            Word বা PDF থেকে প্রিন্ট দেওয়া গেলে আপনার মেশিন ওজিল প্রিন্টিংয়ের সাথে কাজ করবে। নিচে বাংলাদেশের দোকানগুলোতে সবচেয়ে প্রচলিত কিছু মডেল দেওয়া হলো।
           </p>
         </div>
 
         <div className="space-y-6">
           {SUPPORTED_PRINTER_CATEGORIES.map((category) => (
-            <section key={category.id} className="bg-white border border-[#111318]/15 rounded-2xl p-6 sm:p-8 space-y-5">
+            <section key={category.id} className="bg-white border border-[#0f1f1b]/12 rounded-2xl p-6 sm:p-8 space-y-5">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-lg bg-[#eff6ff] text-[#1a56db] flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-lg bg-[#ecf7f3] text-[#0d7a5f] flex items-center justify-center shrink-0">
                   <Printer className="w-5 h-5" />
                 </div>
                 <div>
@@ -67,7 +67,7 @@ export function PrintersPage({ onOpenGuide }: PrintersPageProps) {
         <button
           type="button"
           onClick={onOpenGuide}
-          className="px-6 py-3 text-[15px] font-semibold text-white bg-[#1a56db] hover:bg-[#1342ab] rounded-md cursor-pointer"
+          className="px-6 py-3 text-[15px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] rounded-lg cursor-pointer"
         >
           ইনস্টল গাইড দেখুন
         </button>

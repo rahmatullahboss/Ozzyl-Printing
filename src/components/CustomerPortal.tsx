@@ -28,7 +28,7 @@ import type {
   ShopPricing,
 } from '../shared/types.ts';
 import { api } from '../utils/api.ts';
-import { MudronLogo } from './MudronLogo.tsx';
+import { OzilLogo } from './OzilLogo.tsx';
 
 interface CustomerPortalProps {
   shopSlug: string;
@@ -227,24 +227,24 @@ export function CustomerPortal({
   };
 
   return (
-    <div className="min-h-screen paper-grid flex flex-col">
-      <header className="bg-white border-b border-[#111318]/10 sticky top-0 z-30">
+    <div className="min-h-screen bg-[#f6f8f7] flex flex-col">
+      <header className="bg-white border-b border-[#0f1f1b]/10 sticky top-0 z-30">
         <div className="max-w-3xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={onBackHome}
-              className="p-2 -ml-2 rounded-md text-[#111318]/70 hover:text-[#111318] hover:bg-[#111318]/5 cursor-pointer"
+              className="p-2 -ml-2 rounded-md text-[#4b5b56] hover:text-[#0f1f1b] hover:bg-[#0f1f1b]/5 cursor-pointer"
               aria-label="হোম পেজে ফিরুন"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
-            <MudronLogo size="sm" onClick={onBackHome} />
+            <OzilLogo size="sm" onClick={onBackHome} />
           </div>
           <button
             type="button"
             onClick={onOpenDashboard}
-            className="text-[13px] font-semibold text-[#1a56db] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            className="text-[13px] font-semibold text-[#0d7a5f] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
           >
             দোকান ড্যাশবোর্ড
           </button>
@@ -652,19 +652,19 @@ export function CustomerPortal({
             </section>
 
             {/* Price Summary & Submit */}
-            <div className="bg-[#111318] text-white rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 offset-shadow-cobalt">
+            <div className="bg-[#0f1f1b] text-white rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <div className="text-[13px] text-white/70 font-mono tabular-nums">
+                <div className="text-[13px] text-white/70 tabular-nums">
                   {toBnDigits(effectivePrice.totalSheets)}টি কাগজ · প্রতি ইউনিট {formatBdt(effectivePrice.unitPrice)}
                 </div>
-                <div className="text-[30px] font-bold font-mono tabular-nums text-[#ffe01b] leading-tight">
+                <div className="text-[30px] font-bold tabular-nums text-[#6ee7b7] leading-tight">
                   মোট {formatBdt(effectivePrice.totalPrice)}
                 </div>
               </div>
               <button
                 type="submit"
                 disabled={submitting}
-                className="px-7 py-3.5 text-[16px] font-bold text-[#111318] bg-[#ffe01b] hover:bg-[#facc15] disabled:opacity-60 rounded-md cursor-pointer transition-colors whitespace-nowrap"
+                className="px-7 py-3.5 text-[16px] font-bold text-[#0f1f1b] bg-[#6ee7b7] hover:bg-[#34d399] disabled:opacity-60 rounded-lg cursor-pointer transition-colors whitespace-nowrap"
               >
                 {submitting ? 'পাঠানো হচ্ছে...' : 'প্রিন্ট অর্ডার নিশ্চিত করুন'}
               </button>

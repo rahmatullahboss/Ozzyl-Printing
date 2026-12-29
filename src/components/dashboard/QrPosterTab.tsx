@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, Copy, ExternalLink, Printer } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import type { Shop } from '../../shared/types.ts';
-import { MudronLogo } from '../MudronLogo.tsx';
+import { OzilLogo } from '../OzilLogo.tsx';
 
 interface QrPosterTabProps {
   shop: Shop;
@@ -27,18 +27,18 @@ export function QrPosterTab({ shop, onOpenCustomerPortal }: QrPosterTabProps) {
     <div className="grid lg:grid-cols-12 gap-6 items-start">
       {/* Left: Printable Counter Poster */}
       <div className="lg:col-span-6 flex justify-center">
-        <div className="print-only-poster w-full max-w-sm bg-white border-2 border-[#111318] rounded-2xl p-8 text-center offset-shadow-ink space-y-5">
+        <div className="print-only-poster w-full max-w-sm bg-white border-2 border-[#0f1f1b] rounded-2xl p-8 text-center space-y-5">
           <div className="flex justify-center">
-            <MudronLogo size="sm" />
+            <OzilLogo size="sm" />
           </div>
           <div>
-            <h3 className="text-[24px] font-bold text-[#111318] m-0">{shop.name}</h3>
-            <p className="text-[13px] text-[#111318]/65 m-0 mt-1">{shop.address}</p>
+            <h3 className="text-[24px] font-bold text-[#0f1f1b] m-0">{shop.name}</h3>
+            <p className="text-[13px] text-[#4b5b56] m-0 mt-1">{shop.address}</p>
           </div>
-          <div className="p-4 bg-white border-2 border-[#111318] rounded-xl inline-block">
+          <div className="p-4 bg-white border-2 border-[#0d7a5f] rounded-xl inline-block">
             <QRCodeSVG value={shopUrl} size={200} level="H" includeMargin={false} />
           </div>
-          <div className="bg-[#ffe01b] border border-[#111318] rounded-lg px-4 py-2.5 font-bold text-[#111318] text-[16px]">
+          <div className="bg-[#0d7a5f] text-white rounded-lg px-4 py-2.5 font-bold text-[16px]">
             স্ক্যান করে PDF পাঠান ও প্রিন্ট নিন
           </div>
           <p className="text-[13px] text-[#111318]/70 m-0 leading-relaxed">
@@ -78,7 +78,7 @@ export function QrPosterTab({ shop, onOpenCustomerPortal }: QrPosterTabProps) {
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-[14px] font-semibold text-white bg-[#1a56db] hover:bg-[#1342ab] rounded-md cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-[14px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] rounded-lg cursor-pointer"
             >
               <Printer className="w-4 h-4" />
               <span>পোস্টার প্রিন্ট করুন</span>

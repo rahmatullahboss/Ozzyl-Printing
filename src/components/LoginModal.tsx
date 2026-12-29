@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { X } from 'lucide-react';
 import { api } from '../utils/api.ts';
 import type { DashboardSummary, Shop } from '../shared/types.ts';
-import { MudronLogo } from './MudronLogo.tsx';
+import { OzilLogo } from './OzilLogo.tsx';
 
 interface LoginModalProps {
   open: boolean;
@@ -61,18 +61,18 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
       aria-modal="true"
       aria-labelledby="login-dialog-title"
     >
-      <div className="relative w-full max-w-md bg-white border-2 border-[#111318] rounded-2xl p-7 offset-shadow-ink">
+      <div className="relative w-full max-w-md bg-white border border-[#0f1f1b]/15 rounded-2xl p-7 shadow-xl">
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 p-2 rounded-md text-[#111318]/60 hover:text-[#111318] hover:bg-[#111318]/5 cursor-pointer"
+          className="absolute top-4 right-4 p-2 rounded-md text-[#4b5b56] hover:text-[#0f1f1b] hover:bg-[#0f1f1b]/5 cursor-pointer"
           aria-label="বন্ধ করুন"
         >
           <X className="w-5 h-5" />
         </button>
 
         <div className="mb-6">
-          <MudronLogo size="sm" />
+          <OzilLogo size="sm" />
         </div>
 
         <h2 id="login-dialog-title" className="text-[22px] font-bold text-[#111318] m-0">
@@ -128,7 +128,7 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
               type="button"
               disabled={loading}
               onClick={handleDemoLogin}
-              className="w-full py-3 px-4 text-[15px] font-semibold text-white bg-[#1a56db] hover:bg-[#1342ab] disabled:opacity-60 rounded-md cursor-pointer transition-colors"
+              className="w-full py-3 px-4 text-[15px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] disabled:opacity-60 rounded-lg cursor-pointer transition-colors"
             >
               {loading ? 'লগইন হচ্ছে...' : 'ড্যাশবোর্ডে প্রবেশ করুন'}
             </button>
@@ -193,7 +193,7 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 px-4 text-[15px] font-semibold text-white bg-[#1a56db] hover:bg-[#1342ab] disabled:opacity-60 rounded-md cursor-pointer transition-colors mt-1"
+              className="w-full py-3 px-4 text-[15px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] disabled:opacity-60 rounded-lg cursor-pointer transition-colors mt-1"
             >
               {loading ? 'তৈরি হচ্ছে...' : '১৪ দিন ফ্রি ট্রায়াল শুরু করুন'}
             </button>

@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-  Mudron Print Agent v1.4.0 for Windows 10/11 (64-bit)
-  Connects shop printers to the Mudron QR Print Server using SumatraPDF.
+  Ozil Printing Agent v1.4.0 for Windows 10/11 (64-bit)
+  Connects shop printers to the Ozil Printing QR Server using SumatraPDF.
 #>
 param(
   [string]$ServerUrl = "__SERVER_URL__",
@@ -16,16 +16,17 @@ if ([string]::IsNullOrWhiteSpace($ServerUrl) -or $ServerUrl -eq "__SERVER_URL__"
 $ServerUrl = $ServerUrl.TrimEnd("/")
 
 $AgentVersion = "1.4.0"
-$DataDir = Join-Path $env:APPDATA "MudronAgent"
-$TempJobDir = Join-Path $env:TEMP "MudronJobs"
+$DataDir = Join-Path $env:APPDATA "OzilPrintAgent"
+$TempJobDir = Join-Path $env:TEMP "OzilPrintJobs"
 $ConfigPath = Join-Path $DataDir "config.json"
 $SumatraPath = Join-Path $DataDir "SumatraPDF.exe"
+$LocalSumatraPath = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "SumatraPDF.exe"
 $SumatraDownloadUrl = "https://www.sumatrapdfreader.org/dl/rel/3.5.2/SumatraPDF-3.5.2-64.zip"
 
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 New-Item -ItemType Directory -Force -Path $TempJobDir | Out-Null
 
-# Virtual / unsupported printer filter (matches mudron.org/printers)
+# Virtual / unsupported printer filter
 $ExcludedPatterns = @(
   "Microsoft Print to PDF",
   "Microsoft XPS",
@@ -43,7 +44,7 @@ $ExcludedPatterns = @(
   "Zebra"
 )
 
-function Get-MudronPrinters {
+function Get-OzilPrinters {
   $list = @()
   try {
     $printers = Get-Printer -ErrorAction Stop
@@ -99,6 +100,10 @@ function Secure-DeleteFile([string]$Path) {
 
 function Ensure-SumatraPdf {
   if (Test-Path -LiteralPath $SumatraPath) { return $true }
+  if ($LocalSumatraPath -and (Test-Path -LiteralPath $LocalSumatraPath)) {
+    Copy-Item -LiteralPath $LocalSumatraPath -Destination $SumatraPath -Force
+    return (Test-Path -LiteralPath $SumatraPath)
+  }
   try {
     Write-Host "Downloading SumatraPDF engine (~8 MB)..."
     $zipPath = Join-Path $DataDir "sumatra.zip"
@@ -148,8 +153,8 @@ function Show-PairingDialog {
   Add-Type -AssemblyName System.Windows.Forms
   Add-Type -AssemblyName System.Drawing
   $form = New-Object System.Windows.Forms.Form
-  $form.Text = "মুদ্রণ এজেন্ট — দোকানের সাথে যুক্ত করুন"
-  $form.Size = New-Object System.Drawing.Size(400, 220)
+  $form.Text = "ওজিল প্রিন্টিং এজেন্ট — দোকানের সাথে যুক্ত করুন"
+  $form.Size = New-Object System.Drawing.Size(420, 230)
   $form.StartPosition = "CenterScreen"
   $form.FormBorderStyle = "FixedDialog"
   $form.MaximizeBox = $false
@@ -157,21 +162,21 @@ function Show-PairingDialog {
   $lbl = New-Object System.Windows.Forms.Label
   $lbl.Text = "ডাউনলোড ফ্রি, তবে চালু করতে সক্রিয় সাবস্ক্রিপশন ও ৬ অক্ষরের পেয়ারিং কোড দিন:"
   $lbl.Location = New-Object System.Drawing.Point(20, 18)
-  $lbl.Size = New-Object System.Drawing.Size(350, 38)
+  $lbl.Size = New-Object System.Drawing.Size(370, 38)
   $form.Controls.Add($lbl)
 
   $txt = New-Object System.Windows.Forms.TextBox
   $txt.Location = New-Object System.Drawing.Point(20, 62)
-  $txt.Size = New-Object System.Drawing.Size(345, 34)
+  $txt.Size = New-Object System.Drawing.Size(365, 34)
   $txt.Font = New-Object System.Drawing.Font("Consolas", 16)
   $txt.CharacterCasing = "Upper"
   $form.Controls.Add($txt)
 
   $btn = New-Object System.Windows.Forms.Button
   $btn.Text = "যুক্ত করুন"
-  $btn.Location = New-Object System.Drawing.Point(245, 118)
+  $btn.Location = New-Object System.Drawing.Point(265, 122)
   $btn.Size = New-Object System.Drawing.Size(120, 36)
-  $btn.BackColor = [System.Drawing.Color]::FromArgb(26, 86, 219)
+  $btn.BackColor = [System.Drawing.Color]::FromArgb(13, 122, 95)
   $btn.ForeColor = [System.Drawing.Color]::White
   $btn.DialogResult = [System.Windows.Forms.DialogResult]::OK
   $form.Controls.Add($btn)
@@ -184,7 +189,7 @@ function Show-PairingDialog {
 }
 
 function Pair-Computer([string]$Code) {
-  $printers = Get-MudronPrinters
+  $printers = Get-OzilPrinters
   $osCaption = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).Caption
   if (-not $osCaption) { $osCaption = "Windows 10/11 64-bit" }
 
@@ -204,14 +209,14 @@ function Pair-Computer([string]$Code) {
       $statusCode = [int]$_.Exception.Response.StatusCode
     }
     $msg = if ($statusCode -eq 402) {
-      "সক্রিয় সাবস্ক্রিপশন নেই! সফটওয়্যারটি ব্যবহার করতে প্রথমে ড্যাশবোর্ডের বিল ও পেমেন্ট পেজ থেকে সাবস্ক্রিপশন নিন।"
+      "সক্রিয় সাবস্ক্রিপশন নেই! ওজিল প্রিন্টিং এজেন্ট ব্যবহার করতে প্রথমে ড্যাশবোর্ডের বিল ও পেমেন্ট পেজ থেকে সাবস্ক্রিপশন নিন।"
     } else {
       "পেয়ারিং ব্যর্থ হয়েছে। সঠিক ও মেয়াদযুক্ত ৬ অক্ষরের কোড দিন।"
     }
     if (-not $Headless) {
       try {
         Add-Type -AssemblyName System.Windows.Forms
-        [System.Windows.Forms.MessageBox]::Show($msg, "মুদ্রণ এজেন্ট — লাইসেন্স যাচাই", "OK", "Warning") | Out-Null
+        [System.Windows.Forms.MessageBox]::Show($msg, "ওজিল প্রিন্টিং — লাইসেন্স যাচাই", "OK", "Warning") | Out-Null
       } catch {}
     }
     Write-Warning $msg
@@ -233,7 +238,7 @@ $config = Load-Config
 if (-not $config -or -not $config.agentToken) {
   if ([string]::IsNullOrWhiteSpace($PairingCode)) {
     if ($Headless) {
-      $PairingCode = Read-Host "Enter 6-character pairing code from Mudron Dashboard"
+      $PairingCode = Read-Host "Enter 6-character pairing code from Ozil Printing Dashboard"
     } else {
       $PairingCode = Show-PairingDialog
     }
@@ -247,7 +252,6 @@ if (-not $config -or -not $config.agentToken) {
 
 $hasSumatra = Ensure-SumatraPdf
 $script:LastPrintText = "কোনো প্রিন্ট এখনো হয়নি"
-$script:StatusColor = if ($hasSumatra) { "green" } else { "orange" }
 
 $tray = $null
 if (-not $Headless) {
@@ -256,7 +260,7 @@ if (-not $Headless) {
     Add-Type -AssemblyName System.Drawing
     $tray = New-Object System.Windows.Forms.NotifyIcon
     $tray.Icon = [System.Drawing.SystemIcons]::Application
-    $tray.Text = "Mudron Agent — $($config.hostname)"
+    $tray.Text = "Ozil Printing Agent — $($config.hostname)"
     $tray.Visible = $true
 
     $menu = New-Object System.Windows.Forms.ContextMenuStrip
@@ -269,10 +273,10 @@ if (-not $Headless) {
 
 $headers = @{
   "Authorization" = "Bearer $($config.agentToken)"
-  "X-Mudron-Agent-Token" = "$($config.agentToken)"
+  "X-Ozil-Agent-Token" = "$($config.agentToken)"
 }
 
-Write-Host "Mudron Agent v$AgentVersion running for $($config.hostname) -> $ServerUrl"
+Write-Host "Ozil Printing Agent v$AgentVersion running for $($config.hostname) -> $ServerUrl"
 $lastHeartbeat = [DateTime]::MinValue
 
 while ($true) {
@@ -281,14 +285,14 @@ while ($true) {
       $hbBody = @{
         computerId = $config.computerId
         agentVersion = $AgentVersion
-        printers = (Get-MudronPrinters)
+        printers = (Get-OzilPrinters)
       } | ConvertTo-Json -Depth 6
       Invoke-RestMethod -Uri "$ServerUrl/api/agent/heartbeat" -Method Post -Headers $headers -ContentType "application/json" -Body $hbBody | Out-Null
       $lastHeartbeat = Get-Date
     }
 
     $resp = Invoke-RestMethod -Uri "$ServerUrl/api/agent/jobs?computerId=$($config.computerId)" -Method Get -Headers $headers
-    if ($tray) { $tray.Text = "Mudron Agent (অনলাইন) — $($config.hostname)" }
+    if ($tray) { $tray.Text = "Ozil Printing Agent (অনলাইন) — $($config.hostname)" }
 
     foreach ($job in $resp.jobs) {
       $safeExt = [System.IO.Path]::GetExtension($job.fileName)
@@ -309,7 +313,6 @@ while ($true) {
             throw "SumatraPDF exited with code $($proc.ExitCode)"
           }
         } else {
-          # Fallback to Windows shell print verb if SumatraPDF is unavailable
           Start-Process -FilePath $localPath -Verb PrintTo -ArgumentList "`"$($job.printerName)`"" -Wait -WindowStyle Hidden
         }
 
@@ -332,12 +335,12 @@ while ($true) {
       $statusCode = [int]$_.Exception.Response.StatusCode
     }
     if ($statusCode -eq 402) {
-      if ($tray) { $tray.Text = "Mudron Agent (লকড — সাবস্ক্রিপশন প্রয়োজন)" }
-      Write-Warning "Subscription required/expired. Printing paused until renewed in dashboard."
+      if ($tray) { $tray.Text = "Ozil Printing Agent (লকড — সাবস্ক্রিপশন প্রয়োজন)" }
+      Write-Warning "Subscription required/expired. Printing paused until renewed in Ozil Dashboard."
       Start-Sleep -Seconds 15
       continue
     }
-    if ($tray) { $tray.Text = "Mudron Agent (অফলাইন) — পুনরায় চেষ্টা করছে..." }
+    if ($tray) { $tray.Text = "Ozil Printing Agent (অফলাইন) — পুনরায় চেষ্টা করছে..." }
     Write-Warning "Sync error: $($_.Exception.Message)"
   }
 
