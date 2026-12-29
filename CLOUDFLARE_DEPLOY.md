@@ -3,7 +3,7 @@
 এই প্রজেক্টে এখন **নেটিভ Cloudflare Workers ব্যাকএন্ড (`worker/index.ts`)** এবং **Cloudflare D1 (SQLite)** ডাটাবেস স্কিমা (`migrations/`) প্রস্তুত আছে। তাই আলাদা কোনো Node.js সার্ভার বা VPS ছাড়াই সরাসরি Cloudflare-এ চালানো যাবে।
 
 ## ধাপ ১: GitHub-এ কোড সিঙ্ক করুন
-এই রিপোজিটরিটি আপনার GitHub অ্যাকাউন্টে পুশ করুন। এতে GitHub Actions নিজে থেকেই `Ozzyl-Print-Agent-v1.4.0.exe` ও `.zip` বানিয়ে **GitHub Releases (`agent-latest`)**-এ সেভ করবে।
+এই রিপোজিটরিটি আপনার GitHub অ্যাকাউন্টে পুশ করুন। এতে GitHub Actions নিজে থেকেই `Ozzyl-Print-Agent-v1.0.0.exe` ও `.zip` বানিয়ে **GitHub Releases (`agent-latest`)**-এ সেভ করবে।
 
 ## ধাপ ২: Cloudflare D1 ডাটাবেস তৈরি করুন
 আপনার কম্পিউটারে টার্মিনালে (অথবা Cloudflare Dashboard → **Storage & Databases → D1 SQL database**) চালান:

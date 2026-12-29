@@ -22,6 +22,7 @@ import type {
   PairingCode,
   PrintOrder,
   Shop,
+  ShopSettingsPatch,
   SubscriptionStatus,
 } from '../shared/types.ts';
 import { api } from '../utils/api.ts';
@@ -185,7 +186,7 @@ export function ShopDashboard({
     };
   }, [shop.id, refreshAll]);
 
-  const handleUpdateShop = async (patch: Partial<Shop>) => {
+  const handleUpdateShop = async (patch: ShopSettingsPatch) => {
     const res = await api.updateSettings(shop.id, patch);
     setShop(res.shop);
     setSummary(res.summary);

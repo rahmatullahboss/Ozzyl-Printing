@@ -6,6 +6,7 @@ import type {
   PairingCode,
   PrintOrder,
   Shop,
+  ShopSettingsPatch,
 } from '../shared/types.ts';
 
 // Session token lives strictly in JS memory (never localStorage/sessionStorage)
@@ -91,7 +92,7 @@ export const api = {
       activeQueueCount: number;
     }>(`/api/shops/${encodeURIComponent(slug)}`),
 
-  updateSettings: (shopId: string, payload: Partial<Shop>) =>
+  updateSettings: (shopId: string, payload: ShopSettingsPatch) =>
     requestJson<{ shop: Shop; summary: DashboardSummary }>(`/api/shop/${shopId}/settings`, {
       method: 'PATCH',
       body: JSON.stringify(payload),

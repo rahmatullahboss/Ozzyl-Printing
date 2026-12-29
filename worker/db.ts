@@ -30,6 +30,11 @@ interface ShopRow {
   bkash_enabled: number;
   bkash_merchant_number: string;
   bkash_app_key_configured: number;
+  bkash_app_key?: string | null;
+  bkash_app_secret?: string | null;
+  bkash_username?: string | null;
+  bkash_password?: string | null;
+  bkash_sandbox?: number | null;
   pricing_json: string;
   subscription_status: 'active' | 'inactive' | 'expired';
   trial_ends_at: string;
@@ -166,7 +171,9 @@ export function mapShopRow(row: ShopRow): Shop {
     cashEnabled: Boolean(row.cash_enabled),
     bkashEnabled: Boolean(row.bkash_enabled),
     bkashMerchantNumber: row.bkash_merchant_number,
-    bkashAppKeyConfigured: Boolean(row.bkash_app_key_configured),
+    bkashAppKeyConfigured: Boolean(row.bkash_app_key_configured) || Boolean(row.bkash_app_key && row.bkash_app_secret),
+    bkashAppKeyLast4: row.bkash_app_key ? row.bkash_app_key.slice(-4) : undefined,
+    bkashSandbox: row.bkash_sandbox === 0 ? false : true,
     pricing: safeJsonParse<ShopPricing>(row.pricing_json, DEFAULT_PRICING),
     subscriptionStatus: row.subscription_status,
     trialEndsAt: row.trial_ends_at,

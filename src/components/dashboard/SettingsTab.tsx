@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { Save } from 'lucide-react';
-import type { Shop } from '../../shared/types.ts';
+import { CheckCircle2, Lock, Save, Trash2 } from 'lucide-react';
+import type { Shop, ShopSettingsPatch } from '../../shared/types.ts';
 
 interface SettingsTabProps {
   shop: Shop;
-  onSave: (patch: Partial<Shop>) => Promise<void>;
+  onSave: (patch: ShopSettingsPatch) => Promise<void>;
 }
 
 export function SettingsTab({ shop, onSave }: SettingsTabProps) {
@@ -14,6 +14,11 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
   const [bkashEnabled, setBkashEnabled] = useState(shop.bkashEnabled);
   const [cashEnabled, setCashEnabled] = useState(shop.cashEnabled);
   const [bkashNumber, setBkashNumber] = useState(shop.bkashMerchantNumber);
+  const [bkashSandbox, setBkashSandbox] = useState(shop.bkashSandbox !== false);
+  const [bkashAppKey, setBkashAppKey] = useState('');
+  const [bkashAppSecret, setBkashAppSecret] = useState('');
+  const [bkashUsername, setBkashUsername] = useState('');
+  const [bkashPassword, setBkashPassword] = useState('');
   const [pricing, setPricing] = useState(shop.pricing);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
@@ -23,18 +28,46 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
     setSaving(true);
     setSavedMsg('');
     try {
-      await onSave({
+      const patch: ShopSettingsPatch = {
         name,
         phone,
         address,
         bkashEnabled,
         cashEnabled,
         bkashMerchantNumber: bkashNumber,
+        bkashSandbox,
         pricing,
-      });
-      setSavedMsg('দোকানের সেটিংস ও মূল্য তালিকা সফলভাবে সংরক্ষিত হয়েছে।');
+      };
+      if (bkashAppKey.trim()) patch.bkashAppKey = bkashAppKey.trim();
+      if (bkashAppSecret.trim()) patch.bkashAppSecret = bkashAppSecret.trim();
+      if (bkashUsername.trim()) patch.bkashUsername = bkashUsername.trim();
+      if (bkashPassword.trim()) patch.bkashPassword = bkashPassword.trim();
+
+      await onSave(patch);
+      setBkashAppKey('');
+      setBkashAppSecret('');
+      setBkashUsername('');
+      setBkashPassword('');
+      setSavedMsg('দোকানের সেটিংস, মূল্য তালিকা ও বিকাশ কনফিগারেশন সফলভাবে সংরক্ষিত হয়েছে।');
     } catch {
       setSavedMsg('সংরক্ষণ করতে সমস্যা হয়েছে।');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleClearBkash = async () => {
+    setSaving(true);
+    setSavedMsg('');
+    try {
+      await onSave({ clearBkashCredentials: true });
+      setBkashAppKey('');
+      setBkashAppSecret('');
+      setBkashUsername('');
+      setBkashPassword('');
+      setSavedMsg('এই দোকানের সেভ করা বিকাশ API কী মুছে ফেলা হয়েছে।');
+    } catch {
+      setSavedMsg('বিকাশ কী মুছতে সমস্যা হয়েছে।');
     } finally {
       setSaving(false);
     }
@@ -43,16 +76,16 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
   return (
     <form onSubmit={handleSubmit} className="max-w-3xl space-y-6">
       {savedMsg && (
-        <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[14px] font-medium text-emerald-900">
+        <div className="p-3.5 rounded-lg bg-[#ecf7f3] border border-[#0d7a5f]/30 text-[14px] font-medium text-[#0f1f1b]">
           {savedMsg}
         </div>
       )}
 
-      <section className="bg-white border border-[#111318]/12 rounded-xl p-6 space-y-4">
-        <h2 className="text-[18px] font-bold text-[#111318] m-0">দোকানের তথ্য</h2>
+      <section className="bg-white border border-[#0f1f1b]/12 rounded-xl p-6 space-y-4">
+        <h2 className="text-[18px] font-bold text-[#0f1f1b] m-0">দোকানের তথ্য</h2>
         <div className="grid sm:grid-cols-2 gap-4">
           <div>
-            <label htmlFor="set-name" className="block text-[13px] font-semibold text-[#111318]/75 mb-1">
+            <label htmlFor="set-name" className="block text-[13px] font-semibold text-[#4b5b56] mb-1">
               দোকানের নাম
             </label>
             <input
@@ -60,11 +93,11 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-[14px] border border-[#111318]/20 rounded-md"
+              className="w-full px-3.5 py-2.5 text-[14px] border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
             />
           </div>
           <div>
-            <label htmlFor="set-phone" className="block text-[13px] font-semibold text-[#111318]/75 mb-1">
+            <label htmlFor="set-phone" className="block text-[13px] font-semibold text-[#4b5b56] mb-1">
               ফোন নম্বর
             </label>
             <input
@@ -72,12 +105,12 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
               type="tel"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-[14px] font-mono border border-[#111318]/20 rounded-md"
+              className="w-full px-3.5 py-2.5 text-[14px] font-mono border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
             />
           </div>
         </div>
         <div>
-          <label htmlFor="set-address" className="block text-[13px] font-semibold text-[#111318]/75 mb-1">
+          <label htmlFor="set-address" className="block text-[13px] font-semibold text-[#4b5b56] mb-1">
             ঠিকানা
           </label>
           <input
@@ -85,13 +118,13 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
             type="text"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
-            className="w-full px-3.5 py-2.5 text-[14px] border border-[#111318]/20 rounded-md"
+            className="w-full px-3.5 py-2.5 text-[14px] border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
           />
         </div>
       </section>
 
-      <section className="bg-white border border-[#111318]/12 rounded-xl p-6 space-y-4">
-        <h2 className="text-[18px] font-bold text-[#111318] m-0">প্রিন্ট মূল্য তালিকা (টাকা)</h2>
+      <section className="bg-white border border-[#0f1f1b]/12 rounded-xl p-6 space-y-4">
+        <h2 className="text-[18px] font-bold text-[#0f1f1b] m-0">প্রিন্ট মূল্য তালিকা (টাকা)</h2>
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {[
             { id: 'bw-single', label: 'সাদা-কালো (এক পিঠ A4)', key: 'bwA4Single' as const },
@@ -102,7 +135,7 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
             { id: 'a3-mult', label: 'A3 গুণিতক', key: 'a3Multiplier' as const },
           ].map((field) => (
             <div key={field.id}>
-              <label htmlFor={field.id} className="block text-[13px] font-semibold text-[#111318]/75 mb-1">
+              <label htmlFor={field.id} className="block text-[13px] font-semibold text-[#4b5b56] mb-1">
                 {field.label}
               </label>
               <input
@@ -117,22 +150,38 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
                     [field.key]: Number(e.target.value) || prev[field.key],
                   }))
                 }
-                className="w-full px-3.5 py-2.5 text-[14px] font-mono tabular-nums border border-[#111318]/20 rounded-md"
+                className="w-full px-3.5 py-2.5 text-[14px] font-mono tabular-nums border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
               />
             </div>
           ))}
         </div>
       </section>
 
-      <section className="bg-white border border-[#111318]/12 rounded-xl p-6 space-y-4">
-        <h2 className="text-[18px] font-bold text-[#111318] m-0">পেমেন্ট অপশন</h2>
+      <section className="bg-white border border-[#0f1f1b]/12 rounded-xl p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[18px] font-bold text-[#0f1f1b] m-0">পেমেন্ট ও নিজস্ব বিকাশ মার্চেন্ট</h2>
+            <p className="text-[13px] text-[#4b5b56] m-0 mt-1">
+              প্রতিটি দোকানদার তার নিজের বিকাশ মার্চেন্ট অ্যাকাউন্ট এখানে আলাদাভাবে যুক্ত করতে পারবেন। টাকা সরাসরি আপনার অ্যাকাউন্টে যাবে।
+            </p>
+          </div>
+          {shop.bkashAppKeyConfigured && (
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#0d7a5f] bg-[#ecf7f3] border border-[#0d7a5f]/25 px-3 py-1 rounded-full">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>
+                API সংযুক্ত{shop.bkashAppKeyLast4 ? ` (••••${shop.bkashAppKeyLast4})` : ''}
+              </span>
+            </span>
+          )}
+        </div>
+
         <div className="flex flex-wrap gap-6">
           <label className="inline-flex items-center gap-2.5 text-[14px] font-semibold cursor-pointer">
             <input
               type="checkbox"
               checked={cashEnabled}
               onChange={(e) => setCashEnabled(e.target.checked)}
-              className="w-4 h-4 accent-[#1a56db]"
+              className="w-4 h-4 accent-[#0d7a5f]"
             />
             <span>ক্যাশ পেমেন্ট চালু</span>
           </label>
@@ -146,19 +195,120 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
             <span>বিকাশ মার্চেন্ট চালু</span>
           </label>
         </div>
+
         {bkashEnabled && (
-          <div>
-            <label htmlFor="bkash-merchant" className="block text-[13px] font-semibold text-[#111318]/75 mb-1">
-              বিকাশ মার্চেন্ট নম্বর
-            </label>
-            <input
-              id="bkash-merchant"
-              type="tel"
-              value={bkashNumber}
-              onChange={(e) => setBkashNumber(e.target.value)}
-              placeholder="017XXXXXXXX"
-              className="w-full max-w-xs px-3.5 py-2.5 text-[14px] font-mono border border-[#111318]/20 rounded-md"
-            />
+          <div className="space-y-4 pt-3 border-t border-[#0f1f1b]/10">
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="bkash-merchant" className="block text-[13px] font-semibold text-[#4b5b56] mb-1">
+                  বিকাশ মার্চেন্ট নম্বর
+                </label>
+                <input
+                  id="bkash-merchant"
+                  type="tel"
+                  value={bkashNumber}
+                  onChange={(e) => setBkashNumber(e.target.value)}
+                  placeholder="017XXXXXXXX"
+                  className="w-full px-3.5 py-2.5 text-[14px] font-mono border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
+                />
+              </div>
+              <div>
+                <label htmlFor="bkash-mode" className="block text-[13px] font-semibold text-[#4b5b56] mb-1">
+                  বিকাশ মোড
+                </label>
+                <select
+                  id="bkash-mode"
+                  value={bkashSandbox ? 'sandbox' : 'live'}
+                  onChange={(e) => setBkashSandbox(e.target.value === 'sandbox')}
+                  className="w-full px-3.5 py-2.5 text-[14px] border border-[#0f1f1b]/20 rounded-md bg-white focus:outline-none focus:border-[#0d7a5f]"
+                >
+                  <option value="sandbox">Sandbox (টেস্ট মোড)</option>
+                  <option value="live">Live (আসল মার্চেন্ট পেমেন্ট)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[#f6f8f7] border border-[#0f1f1b]/10 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[13px] font-bold text-[#0f1f1b]">
+                  <Lock className="w-4 h-4 text-[#0d7a5f]" />
+                  <span>নিজস্ব bKash Tokenized Checkout API (ঐচ্ছিক)</span>
+                </div>
+                {shop.bkashAppKeyConfigured && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleClearBkash}
+                    className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#b91c1c] hover:underline cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>API কী মুছুন</span>
+                  </button>
+                )}
+              </div>
+              <p className="text-[12px] text-[#4b5b56] m-0">
+                এই তথ্যগুলো আপনার দোকানের জন্য সার্ভারে আলাদা ও সুরক্ষিতভাবে সংরক্ষিত থাকে এবং সেভ করার পর আর স্ক্রিনে দেখানো হয় না। পরিবর্তন করতে না চাইলে ঘরগুলো খালি রাখুন।
+              </p>
+
+              <div className="grid sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label htmlFor="bkash-app-key" className="block text-[12px] font-semibold text-[#4b5b56] mb-1">
+                    App Key
+                  </label>
+                  <input
+                    id="bkash-app-key"
+                    type="password"
+                    autoComplete="off"
+                    value={bkashAppKey}
+                    onChange={(e) => setBkashAppKey(e.target.value)}
+                    placeholder={shop.bkashAppKeyConfigured ? 'সংরক্ষিত আছে (বদলাতে নতুন দিন)' : 'bKash App Key লিখুন'}
+                    className="w-full px-3 py-2 text-[13px] font-mono bg-white border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="bkash-app-secret" className="block text-[12px] font-semibold text-[#4b5b56] mb-1">
+                    App Secret
+                  </label>
+                  <input
+                    id="bkash-app-secret"
+                    type="password"
+                    autoComplete="off"
+                    value={bkashAppSecret}
+                    onChange={(e) => setBkashAppSecret(e.target.value)}
+                    placeholder={shop.bkashAppKeyConfigured ? 'সংরক্ষিত আছে (বদলাতে নতুন দিন)' : 'bKash App Secret লিখুন'}
+                    className="w-full px-3 py-2 text-[13px] font-mono bg-white border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="bkash-username" className="block text-[12px] font-semibold text-[#4b5b56] mb-1">
+                    API Username
+                  </label>
+                  <input
+                    id="bkash-username"
+                    type="text"
+                    autoComplete="off"
+                    value={bkashUsername}
+                    onChange={(e) => setBkashUsername(e.target.value)}
+                    placeholder={shop.bkashAppKeyConfigured ? 'সংরক্ষিত আছে' : 'bKash API Username'}
+                    className="w-full px-3 py-2 text-[13px] font-mono bg-white border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="bkash-password" className="block text-[12px] font-semibold text-[#4b5b56] mb-1">
+                    API Password
+                  </label>
+                  <input
+                    id="bkash-password"
+                    type="password"
+                    autoComplete="off"
+                    value={bkashPassword}
+                    onChange={(e) => setBkashPassword(e.target.value)}
+                    placeholder={shop.bkashAppKeyConfigured ? 'সংরক্ষিত আছে' : 'bKash API Password'}
+                    className="w-full px-3 py-2 text-[13px] font-mono bg-white border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
+                  />
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </section>
@@ -166,7 +316,7 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
       <button
         type="submit"
         disabled={saving}
-        className="inline-flex items-center gap-2 px-6 py-3 text-[15px] font-semibold text-white bg-[#1a56db] hover:bg-[#1342ab] disabled:opacity-60 rounded-md cursor-pointer"
+        className="inline-flex items-center gap-2 px-6 py-3 text-[15px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] disabled:opacity-60 rounded-md cursor-pointer"
       >
         <Save className="w-4 h-4" />
         <span>{saving ? 'সংরক্ষণ হচ্ছে...' : 'সেটিংস সংরক্ষণ করুন'}</span>

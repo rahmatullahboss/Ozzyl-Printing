@@ -36,6 +36,8 @@ export interface Shop {
   bkashEnabled: boolean;
   bkashMerchantNumber: string;
   bkashAppKeyConfigured: boolean;
+  bkashAppKeyLast4?: string;
+  bkashSandbox?: boolean;
   pricing: ShopPricing;
   subscriptionStatus: SubscriptionStatus;
   trialEndsAt: string;
@@ -45,6 +47,14 @@ export interface Shop {
   nextTokenNumber: number;
   createdAt: string;
 }
+
+export type ShopSettingsPatch = Partial<Shop> & {
+  bkashAppKey?: string;
+  bkashAppSecret?: string;
+  bkashUsername?: string;
+  bkashPassword?: string;
+  clearBkashCredentials?: boolean;
+};
 
 export interface PrinterDevice {
   id: string;

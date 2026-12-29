@@ -26,7 +26,7 @@ GITHUB_RELEASE_TAG = "agent-latest"
 [[d1_databases]]
 binding = "DB"
 database_name = "ozzyl-printing-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "283e407d-f613-4329-824b-6659cd097aee"
 migrations_dir = "migrations"
 
 # Optional Object Storage: Cloudflare R2 for larger PDFs (> 7 MB)

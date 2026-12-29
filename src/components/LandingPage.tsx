@@ -499,32 +499,21 @@ export function LandingPage({
             <div className="bg-white border-2 border-[#0f1f1b] rounded-2xl p-5 space-y-3 offset-shadow-pine-sm">
               <div className="flex items-start gap-2.5 text-[14px] font-bold text-[#0f1f1b]">
                 <Lock className="w-4 h-4 text-[#0d7a5f] shrink-0 mt-0.5" />
-                <span>Ozzyl Printing Windows Agent ডাউনলোড</span>
+                <span>Ozzyl Printing Windows App (v1.0.0)</span>
               </div>
               <p className="text-[13px] leading-[1.6] text-[#4b5b56] m-0">
-                সফটওয়্যারটি যে কেউ বিনামূল্যে ডাউনলোড ও ইনস্টল করতে পারবেন, তবে চালু করে প্রিন্টার পেয়ার করতে সক্রিয় সাবস্ক্রিপশন ও পেয়ারিং কোড আবশ্যক।
+                এক ক্লিকে ডাউনলোড করে চালু করলেই সবকিছু নিজে থেকে ইনস্টল হয়ে যাবে। চালু করে প্রিন্টার যুক্ত করতে সক্রিয় সাবস্ক্রিপশন ও পেয়ারিং কোড লাগবে।
               </p>
               <a
                 href="/api/agent/download/exe"
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-[15px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] rounded-md transition-colors"
               >
                 <Download className="w-4 h-4" />
-                <span>Windows অ্যাপ ডাউনলোড (.exe)</span>
+                <span>Windows অ্যাপ ডাউনলোড (v1.0.0)</span>
               </a>
-              <a
-                href="/api/agent/download/zip"
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-[13px] font-semibold text-[#0f1f1b] bg-[#f6f8f7] hover:bg-[#ecf7f3] border border-[#0f1f1b]/18 rounded-md transition-colors"
-              >
-                <Download className="w-4 h-4 text-[#0d7a5f]" />
-                <span>সম্পূর্ণ প্যাকেজ (.zip)</span>
-              </a>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-medium text-[#0d7a5f] pt-1">
-                <a href="/api/agent/download/bat" className="hover:underline font-mono">Install-OzzylAgent.bat</a>
-                <span className="text-[#0f1f1b]/30">·</span>
-                <a href="/api/agent/download/ps1" className="hover:underline font-mono">ozzyl-agent.ps1</a>
-                <span className="text-[#0f1f1b]/30">·</span>
-                <a href="/api/agent/download-script" className="hover:underline font-mono">ozzyl-agent.mjs</a>
-              </div>
+              <p className="text-[12px] text-[#4b5b56] text-center m-0">
+                Windows 10/11 (৬৪-বিট) · ডাউনলোড সম্পূর্ণ ফ্রি
+              </p>
             </div>
           </div>
 

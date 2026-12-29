@@ -199,67 +199,27 @@ export function DevicesTab({
         </div>
       )}
 
-      {/* Real Windows Agent Downloads */}
-      <div className="bg-white border border-[#0f1f1b]/12 rounded-xl p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h3 className="text-[16px] font-bold text-[#0f1f1b] m-0">
-              Ozzyl Printing Windows Agent ডাউনলোড
-            </h3>
-            <p className="text-[13px] text-[#4b5b56] m-0 mt-1 max-w-2xl">
-              যেকোনো কেউ বিনামূল্যে ডাউনলোড ও ইনস্টল করতে পারবেন, তবে পেয়ার করে প্রিন্টিং চালু করতে সক্রিয় সাবস্ক্রিপশন ও ৬ অক্ষরের পেয়ারিং কোড আবশ্যক।
-            </p>
-          </div>
-          <div className="text-[13px] font-semibold tabular-nums text-[#0d7a5f] whitespace-nowrap">
+      {/* Single Simple Windows App Download */}
+      <div className="bg-white border border-[#0f1f1b]/12 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1 max-w-xl">
+          <h3 className="text-[16px] font-bold text-[#0f1f1b] m-0">
+            Ozzyl Printing Windows App (v1.0.0)
+          </h3>
+          <p className="text-[13px] text-[#4b5b56] m-0">
+            একটি ফাইল ডাউনলোড করে চালু করলেই সবকিছু অটো ইনস্টল হবে। পেয়ার করতে নিচের ৬ অক্ষরের পেয়ারিং কোড ও সক্রিয় সাবস্ক্রিপশন লাগবে।
+          </p>
+          <div className="text-[13px] font-semibold tabular-nums text-[#0d7a5f] pt-0.5">
             {toBnDigits(licensedDevices)}টির মধ্যে {toBnDigits(activePrintersCount)}টি প্রিন্টার চালু · {formatBdt(MONTHLY_RATE_PER_DEVICE)}/মাস
           </div>
         </div>
 
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <a
-            href="/api/agent/download/exe"
-            className="flex items-start gap-3 p-3.5 rounded-lg bg-[#0d7a5f] text-white hover:bg-[#095f4a] transition-colors"
-          >
-            <Download className="w-5 h-5 text-white shrink-0 mt-0.5" />
-            <div className="min-w-0">
-              <div className="text-[14px] font-bold">Windows অ্যাপ (.exe)</div>
-              <div className="font-mono text-[11px] text-white/80 truncate">Ozzyl-Print-Agent-v1.4.0.exe</div>
-            </div>
-          </a>
-
-          <a
-            href="/api/agent/download/zip"
-            className="flex items-start gap-3 p-3.5 rounded-lg bg-[#0f1f1b] text-white hover:bg-[#0f1f1b]/90 transition-colors"
-          >
-            <Download className="w-5 h-5 text-[#6ee7b7] shrink-0 mt-0.5" />
-            <div className="min-w-0">
-              <div className="text-[14px] font-bold">পূর্ণ প্যাকেজ (.zip)</div>
-              <div className="font-mono text-[11px] text-white/75 truncate">Ozzyl-Windows-Agent-v1.4.0.zip</div>
-            </div>
-          </a>
-
-          <a
-            href="/api/agent/download/bat"
-            className="flex items-start gap-3 p-3.5 rounded-lg bg-[#f6f8f7] border border-[#0f1f1b]/15 text-[#0f1f1b] hover:bg-[#ecf7f3] transition-colors"
-          >
-            <Download className="w-5 h-5 text-[#0d7a5f] shrink-0 mt-0.5" />
-            <div className="min-w-0">
-              <div className="text-[14px] font-bold">One-Click ইনস্টলার</div>
-              <div className="font-mono text-[11px] text-[#4b5b56] truncate">Install-OzzylAgent.bat</div>
-            </div>
-          </a>
-
-          <a
-            href="/api/agent/download-script"
-            className="flex items-start gap-3 p-3.5 rounded-lg bg-[#f6f8f7] border border-[#0f1f1b]/15 text-[#0f1f1b] hover:bg-[#ecf7f3] transition-colors"
-          >
-            <Terminal className="w-5 h-5 text-[#0d7a5f] shrink-0 mt-0.5" />
-            <div className="min-w-0">
-              <div className="text-[14px] font-bold">Node.js এজেন্ট</div>
-              <div className="font-mono text-[11px] text-[#4b5b56] truncate">ozzyl-agent.mjs</div>
-            </div>
-          </a>
-        </div>
+        <a
+          href="/api/agent/download/exe"
+          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#0d7a5f] text-white hover:bg-[#095f4a] transition-colors font-semibold text-[14px] whitespace-nowrap shrink-0"
+        >
+          <Download className="w-4 h-4 shrink-0" />
+          <span>Windows অ্যাপ ডাউনলোড (v1.0.0)</span>
+        </a>
       </div>
 
       {/* Pairing Code Dialog */}

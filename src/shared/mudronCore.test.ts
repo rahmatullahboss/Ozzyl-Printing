@@ -79,7 +79,7 @@ test('selectOptimalPrinter routes color to color printer and B&W to dedicated B&
       shopId: 'shop-1',
       hostname: 'COUNTER-PC',
       osVersion: 'Windows 11 64-bit',
-      agentVersion: '1.4.0',
+      agentVersion: '1.0.0',
       online: true,
       lastHeartbeatAt: new Date().toISOString(),
       pairedAt: new Date().toISOString(),

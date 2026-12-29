@@ -57,35 +57,19 @@ export function GuidePage({ onOpenDashboard, onOpenPrinters }: GuidePageProps) {
           <div className="space-y-2 max-w-xl">
             <div className="flex items-center gap-2 text-[15px] font-bold text-[#0f1f1b]">
               <Lock className="w-4 h-4 text-[#0d7a5f]" />
-              <span>Ozzyl Printing Windows Agent (v1.4.0)</span>
+              <span>Ozzyl Printing Windows App (v1.0.0)</span>
             </div>
             <p className="text-[14px] text-[#4b5b56] m-0 leading-[1.6]">
-              যেকোনো কেউ বিনামূল্যে ডাউনলোড ও ইনস্টল করতে পারবেন। তবে পেয়ার করে প্রিন্ট অর্ডার চালু করতে ড্যাশবোর্ডে সক্রিয় সাবস্ক্রিপশন থাকা আবশ্যক।
+              একটি ফাইল ডাউনলোড করে চালু করলেই সবকিছু অটোমেটিক ইনস্টল হয়ে যাবে। পেয়ার করে প্রিন্ট অর্ডার চালু করতে ড্যাশবোর্ডে সক্রিয় সাবস্ক্রিপশন থাকা আবশ্যক।
             </p>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-mono text-[#0d7a5f]">
-              <a href="/api/agent/download/bat" className="hover:underline">Install-OzzylAgent.bat</a>
-              <span className="text-[#0f1f1b]/30">·</span>
-              <a href="/api/agent/download/ps1" className="hover:underline">ozzyl-agent.ps1</a>
-              <span className="text-[#0f1f1b]/30">·</span>
-              <a href="/api/agent/download-script" className="hover:underline">ozzyl-agent.mjs</a>
-            </div>
           </div>
-          <div className="flex flex-col gap-2 shrink-0">
-            <a
-              href="/api/agent/download/exe"
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-[14px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] rounded-lg whitespace-nowrap"
-            >
-              <Download className="w-4 h-4" />
-              <span>ডাউনলোড (.exe)</span>
-            </a>
-            <a
-              href="/api/agent/download/zip"
-              className="inline-flex items-center justify-center gap-2 px-5 py-2 text-[13px] font-semibold text-[#0f1f1b] bg-[#f6f8f7] border border-[#0f1f1b]/15 hover:bg-[#ecf7f3] rounded-lg whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5 text-[#0d7a5f]" />
-              <span>প্যাকেজ (.zip)</span>
-            </a>
-          </div>
+          <a
+            href="/api/agent/download/exe"
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 text-[14px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] rounded-lg whitespace-nowrap shrink-0"
+          >
+            <Download className="w-4 h-4" />
+            <span>ডাউনলোড করুন (v1.0.0)</span>
+          </a>
         </section>
 
         <section className="bg-white border border-[#111318]/15 rounded-2xl p-6 sm:p-8 space-y-4">

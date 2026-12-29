@@ -62,14 +62,14 @@ jobs:
           Import-Module ps2exe
           Invoke-ps2exe `
             -inputFile dist-agent\ozzyl-agent-build.ps1 `
-            -outputFile dist-agent\bundle\Ozzyl-Print-Agent-v1.4.0.exe `
+            -outputFile dist-agent\bundle\Ozzyl-Print-Agent-v1.0.0.exe `
             -noConsole `
             -title "Ozzyl Printing Agent" `
             -product "Ozzyl Printing" `
             -company "Ozzyl" `
-            -version "1.4.0.0" `
+            -version "1.0.0.0" `
             -description "Ozzyl Printing Windows QR Print Agent"
-          Copy-Item -LiteralPath dist-agent\bundle\Ozzyl-Print-Agent-v1.4.0.exe -Destination dist-agent\Ozzyl-Print-Agent-v1.4.0.exe -Force
+          Copy-Item -LiteralPath dist-agent\bundle\Ozzyl-Print-Agent-v1.0.0.exe -Destination dist-agent\Ozzyl-Print-Agent-v1.0.0.exe -Force
 
       - name: Package Windows ZIP bundle (Agent EXE + SumatraPDF + Installer + Scripts)
         shell: pwsh
@@ -78,32 +78,32 @@ jobs:
           Copy-Item -LiteralPath agent\ozzyl-agent.ps1 -Destination dist-agent\bundle\ -Force
           Copy-Item -LiteralPath agent\ozzyl-agent.mjs -Destination dist-agent\bundle\ -Force
           Copy-Item -LiteralPath agent\README.md -Destination dist-agent\bundle\ -Force
-          Compress-Archive -Path dist-agent\bundle\* -DestinationPath dist-agent\Ozzyl-Windows-Agent-v1.4.0.zip -Force
+          Compress-Archive -Path dist-agent\bundle\* -DestinationPath dist-agent\Ozzyl-Windows-Agent-v1.0.0.zip -Force
 
       - name: Upload GitHub Actions build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Ozzyl-Windows-Agent
           path: |
-            dist-agent/Ozzyl-Print-Agent-v1.4.0.exe
-            dist-agent/Ozzyl-Windows-Agent-v1.4.0.zip
+            dist-agent/Ozzyl-Print-Agent-v1.0.0.exe
+            dist-agent/Ozzyl-Windows-Agent-v1.0.0.zip
           retention-days: 90
 
       - name: Publish or update GitHub Release (direct download URL)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag || 'agent-latest' }}
-          name: "Ozzyl Printing — Windows Print Agent (v1.4.0)"
+          name: "Ozzyl Printing — Windows Print Agent (v1.0.0)"
           body: |
             ### ওজিল প্রিন্টিং (Ozzyl Printing) — Windows 10/11 (64-bit) এজেন্ট
 
-            - **Ozzyl-Print-Agent-v1.4.0.exe** — সরাসরি চালু করার সিঙ্গেল Windows এক্সিকিউটেবল।
-            - **Ozzyl-Windows-Agent-v1.4.0.zip** — পূর্ণ প্যাকেজ (এজেন্ট `.exe`, `SumatraPDF.exe`, `Install-OzzylAgent.bat`, `ozzyl-agent.ps1`, `ozzyl-agent.mjs`)।
+            - **Ozzyl-Print-Agent-v1.0.0.exe** — সরাসরি চালু করার সিঙ্গেল Windows এক্সিকিউটেবল।
+            - **Ozzyl-Windows-Agent-v1.0.0.zip** — পূর্ণ প্যাকেজ (এজেন্ট `.exe`, `SumatraPDF.exe`, `Install-OzzylAgent.bat`, `ozzyl-agent.ps1`, `ozzyl-agent.mjs`)।
 
             > নোট: সফটওয়্যারটি বিনামূল্যে ডাউনলোড ও ইনস্টল করা যাবে। তবে প্রিন্টার পেয়ার করে অটো প্রিন্টিং চালু করতে ড্যাশবোর্ডে সক্রিয় সাবস্ক্রিপশন ও ৬ অক্ষরের পেয়ারিং কোড আবশ্যক।
           files: |
-            dist-agent/Ozzyl-Print-Agent-v1.4.0.exe
-            dist-agent/Ozzyl-Windows-Agent-v1.4.0.zip
+            dist-agent/Ozzyl-Print-Agent-v1.0.0.exe
+            dist-agent/Ozzyl-Windows-Agent-v1.0.0.zip
           make_latest: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -12,7 +12,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
-const AGENT_VERSION = '1.4.0';
+const AGENT_VERSION = '1.0.0';
 const CONFIG_DIR = path.join(os.homedir(), '.ozzyl-print-agent');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 const TEMP_JOB_DIR = path.join(os.tmpdir(), 'ozzyl-print-jobs');

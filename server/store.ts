@@ -119,7 +119,7 @@ export function createSeedState(): DatabaseState {
       shopId: demoShopId,
       hostname: 'COUNTER-PC-01',
       osVersion: 'Windows 11 Pro (64-bit)',
-      agentVersion: '1.4.0',
+      agentVersion: '1.0.0',
       isDemo: true,
       online: true,
       lastHeartbeatAt: isoOffsetMinutes(-1),

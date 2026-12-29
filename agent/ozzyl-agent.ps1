@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Ozzyl Printing Agent v1.4.0 for Windows 10/11 (64-bit)
+  Ozzyl Printing Agent v1.0.0 for Windows 10/11 (64-bit)
   Connects shop printers to the Ozzyl Printing QR Server using SumatraPDF.
 #>
 param(
@@ -15,7 +15,7 @@ if ([string]::IsNullOrWhiteSpace($ServerUrl) -or $ServerUrl -eq "__SERVER_URL__"
 }
 $ServerUrl = $ServerUrl.TrimEnd("/")
 
-$AgentVersion = "1.4.0"
+$AgentVersion = "1.0.0"
 $DataDir = Join-Path $env:APPDATA "OzzylPrintAgent"
 $TempJobDir = Join-Path $env:TEMP "OzzylPrintJobs"
 $ConfigPath = Join-Path $DataDir "config.json"

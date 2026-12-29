@@ -744,7 +744,15 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
     const shopRow = await getShopRowById(env.DB, shopId);
     if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
     const shop = mapShopRow(shopRow);
-    const body = await readJson<Partial<Shop>>(req);
+    const body = await readJson<
+      Partial<Shop> & {
+        bkashAppKey?: string;
+        bkashAppSecret?: string;
+        bkashUsername?: string;
+        bkashPassword?: string;
+        clearBkashCredentials?: boolean;
+      }
+    >(req);
 
     const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : shop.name;
     const address = typeof body.address === 'string' && body.address.trim() ? body.address.trim() : shop.address;
@@ -755,7 +763,31 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
     const bkashEnabled = typeof body.bkashEnabled === 'boolean' ? body.bkashEnabled : shop.bkashEnabled;
     const bkashMerchantNumber =
       typeof body.bkashMerchantNumber === 'string' ? body.bkashMerchantNumber.trim() : shop.bkashMerchantNumber;
-    const bkashConfigured = bkashMerchantNumber.length >= 11;
+    const bkashSandbox = typeof body.bkashSandbox === 'boolean' ? body.bkashSandbox : shop.bkashSandbox !== false;
+
+    const clearCreds = Boolean(body.clearBkashCredentials);
+    const nextAppKey = clearCreds
+      ? null
+      : typeof body.bkashAppKey === 'string' && body.bkashAppKey.trim()
+        ? body.bkashAppKey.trim()
+        : (shopRow.bkash_app_key ?? null);
+    const nextAppSecret = clearCreds
+      ? null
+      : typeof body.bkashAppSecret === 'string' && body.bkashAppSecret.trim()
+        ? body.bkashAppSecret.trim()
+        : (shopRow.bkash_app_secret ?? null);
+    const nextUsername = clearCreds
+      ? null
+      : typeof body.bkashUsername === 'string' && body.bkashUsername.trim()
+        ? body.bkashUsername.trim()
+        : (shopRow.bkash_username ?? null);
+    const nextPassword = clearCreds
+      ? null
+      : typeof body.bkashPassword === 'string' && body.bkashPassword.trim()
+        ? body.bkashPassword.trim()
+        : (shopRow.bkash_password ?? null);
+    const bkashConfigured = Boolean(nextAppKey && nextAppSecret);
+
     const pricing = body.pricing
       ? {
           bwA4Single: Math.max(0.5, Number(body.pricing.bwA4Single) || shop.pricing.bwA4Single),
@@ -771,7 +803,8 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       `UPDATE shops SET
         name = ?, address = ?, phone = ?, auto_print = ?, sound_alert = ?,
         cash_enabled = ?, bkash_enabled = ?, bkash_merchant_number = ?,
-        bkash_app_key_configured = ?, pricing_json = ?
+        bkash_app_key_configured = ?, bkash_app_key = ?, bkash_app_secret = ?,
+        bkash_username = ?, bkash_password = ?, bkash_sandbox = ?, pricing_json = ?
        WHERE id = ?`,
     )
       .bind(
@@ -784,6 +817,11 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
         bkashEnabled ? 1 : 0,
         bkashMerchantNumber,
         bkashConfigured ? 1 : 0,
+        nextAppKey,
+        nextAppSecret,
+        nextUsername,
+        nextPassword,
+        bkashSandbox ? 1 : 0,
         JSON.stringify(pricing),
         shopId,
       )
@@ -1076,7 +1114,7 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
         shopRow.id,
         hostname,
         body.osVersion?.trim() || 'Windows 10 Pro (64-bit)',
-        body.agentVersion?.trim() || '1.4.0',
+        body.agentVersion?.trim() || '1.0.0',
         isDemo ? 1 : 0,
         agentTokenHash,
         now,
@@ -1120,7 +1158,7 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       shopId: shopRow.id,
       hostname,
       osVersion: body.osVersion?.trim() || 'Windows 10 Pro (64-bit)',
-      agentVersion: body.agentVersion?.trim() || '1.4.0',
+      agentVersion: body.agentVersion?.trim() || '1.0.0',
       isDemo,
       online: true,
       lastHeartbeatAt: now,
@@ -1357,7 +1395,7 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
     const repo = (env.GITHUB_REPO || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
     const tag = (env.GITHUB_RELEASE_TAG || 'agent-latest').trim();
     if (repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
-      const releaseUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/Ozzyl-Print-Agent-v1.4.0.exe`;
+      const releaseUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/Ozzyl-Print-Agent-v1.0.0.exe`;
       return Response.redirect(releaseUrl, 302);
     }
     return Response.redirect(`${new URL(req.url).origin}/api/agent/download/zip`, 302);
@@ -1381,7 +1419,7 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       status: 200,
       headers: {
         'Content-Type': 'application/zip',
-        'Content-Disposition': 'attachment; filename="Ozzyl-Windows-Agent-v1.4.0.zip"',
+        'Content-Disposition': 'attachment; filename="Ozzyl-Windows-Agent-v1.0.0.zip"',
         'Content-Length': String(zipBytes.byteLength),
       },
     });

@@ -36,7 +36,7 @@ INSERT OR IGNORE INTO computers (
   'shop-nilkhet-1',
   'COUNTER-PC-01',
   'Windows 10 Pro (64-bit)',
-  '1.4.0',
+  '1.0.0',
   1,
   NULL,
   1,

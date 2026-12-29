@@ -485,6 +485,11 @@ app.get('/api/shop', (req, res) => {
   res.json({ shop, summary: buildSummary(shop.id) });
 });
 
+const previewBkashSecrets = new Map<
+  string,
+  { appKey?: string; appSecret?: string; username?: string; password?: string }
+>();
+
 app.patch('/api/shop/:shopId/settings', (req, res) => {
   const db = loadDb();
   const shop = db.shops.find((s) => s.id === req.params.shopId);
@@ -493,7 +498,13 @@ app.patch('/api/shop/:shopId/settings', (req, res) => {
     return;
   }
 
-  const body = req.body as Partial<Shop>;
+  const body = req.body as Partial<Shop> & {
+    bkashAppKey?: string;
+    bkashAppSecret?: string;
+    bkashUsername?: string;
+    bkashPassword?: string;
+    clearBkashCredentials?: boolean;
+  };
   if (typeof body.name === 'string' && body.name.trim()) shop.name = body.name.trim();
   if (typeof body.address === 'string' && body.address.trim()) shop.address = body.address.trim();
   if (typeof body.phone === 'string' && body.phone.trim()) shop.phone = body.phone.trim();
@@ -501,9 +512,27 @@ app.patch('/api/shop/:shopId/settings', (req, res) => {
   if (typeof body.soundAlert === 'boolean') shop.soundAlert = body.soundAlert;
   if (typeof body.cashEnabled === 'boolean') shop.cashEnabled = body.cashEnabled;
   if (typeof body.bkashEnabled === 'boolean') shop.bkashEnabled = body.bkashEnabled;
+  if (typeof body.bkashSandbox === 'boolean') shop.bkashSandbox = body.bkashSandbox;
   if (typeof body.bkashMerchantNumber === 'string') {
     shop.bkashMerchantNumber = body.bkashMerchantNumber.trim();
-    shop.bkashAppKeyConfigured = shop.bkashMerchantNumber.length >= 11;
+  }
+  if (body.clearBkashCredentials) {
+    previewBkashSecrets.delete(shop.id);
+    shop.bkashAppKeyConfigured = false;
+    shop.bkashAppKeyLast4 = undefined;
+  } else {
+    const existing = previewBkashSecrets.get(shop.id) ?? {};
+    if (typeof body.bkashAppKey === 'string' && body.bkashAppKey.trim()) existing.appKey = body.bkashAppKey.trim();
+    if (typeof body.bkashAppSecret === 'string' && body.bkashAppSecret.trim()) existing.appSecret = body.bkashAppSecret.trim();
+    if (typeof body.bkashUsername === 'string' && body.bkashUsername.trim()) existing.username = body.bkashUsername.trim();
+    if (typeof body.bkashPassword === 'string' && body.bkashPassword.trim()) existing.password = body.bkashPassword.trim();
+    if (existing.appKey || existing.appSecret || existing.username || existing.password) {
+      previewBkashSecrets.set(shop.id, existing);
+    }
+    if (existing.appKey && existing.appSecret) {
+      shop.bkashAppKeyConfigured = true;
+      shop.bkashAppKeyLast4 = existing.appKey.slice(-4);
+    }
   }
   if (body.pricing) {
     const p = body.pricing;
@@ -955,7 +984,7 @@ app.post('/api/agent/pair', (req, res) => {
     shopId: pairing.shopId,
     hostname,
     osVersion: body.osVersion?.trim() || 'Windows 10 Pro (64-bit)',
-    agentVersion: body.agentVersion?.trim() || '1.4.0',
+    agentVersion: body.agentVersion?.trim() || '1.0.0',
     isDemo,
     agentToken,
     online: true,
@@ -1260,7 +1289,7 @@ app.get('/api/agent/download/exe', (_req, res) => {
   const repo = (process.env.GITHUB_REPO || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
   const tag = (process.env.GITHUB_RELEASE_TAG || 'agent-latest').trim();
   if (repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
-    const releaseUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/Ozzyl-Print-Agent-v1.4.0.exe`;
+    const releaseUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/Ozzyl-Print-Agent-v1.0.0.exe`;
     res.redirect(302, releaseUrl);
     return;
   }
@@ -1286,7 +1315,7 @@ app.get('/api/agent/download/zip', (req, res) => {
 
   const zipBuffer = buildZipArchive(entries);
   res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', 'attachment; filename="Ozzyl-Windows-Agent-v1.4.0.zip"');
+  res.setHeader('Content-Disposition', 'attachment; filename="Ozzyl-Windows-Agent-v1.0.0.zip"');
   res.setHeader('Content-Length', String(zipBuffer.length));
   res.send(zipBuffer);
 });
