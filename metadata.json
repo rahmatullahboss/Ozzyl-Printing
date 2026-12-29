@@ -1,0 +1,6 @@
+{
+  "name": "মুদ্রণ (Mudron) — QR কোড দিয়ে প্রিন্ট",
+  "description": "প্রিন্ট ও ফটোকপি দোকানের জন্য স্বয়ংক্রিয় QR কোড ভিত্তিক প্রিন্টিং সলিউশন, লাইভ অর্ডার ড্যাশবোর্ড, স্মার্ট প্রিন্টার রাউটিং ও প্রিন্ট এজেন্ট।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

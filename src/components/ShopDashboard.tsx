@@ -1,0 +1,419 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Bell,
+  CreditCard,
+  ExternalLink,
+  LayoutDashboard,
+  ListOrdered,
+  LogOut,
+  Menu,
+  Monitor,
+  QrCode,
+  Settings,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { formatBdt, toBnDigits } from '../shared/mudronCore.ts';
+import type {
+  AgentActivityLog,
+  AgentComputer,
+  BillingInvoice,
+  DashboardSummary,
+  PairingCode,
+  PrintOrder,
+  Shop,
+  SubscriptionStatus,
+} from '../shared/types.ts';
+import { api } from '../utils/api.ts';
+import { playNewOrderChime } from '../utils/sound.ts';
+import { MudronLogo } from './MudronLogo.tsx';
+import { BillingTab } from './dashboard/BillingTab.tsx';
+import { DevicesTab } from './dashboard/DevicesTab.tsx';
+import { OrdersTab } from './dashboard/OrdersTab.tsx';
+import { QrPosterTab } from './dashboard/QrPosterTab.tsx';
+import { SettingsTab } from './dashboard/SettingsTab.tsx';
+
+type DashboardTab = 'overview' | 'orders' | 'devices' | 'qr' | 'billing' | 'settings';
+
+interface ShopDashboardProps {
+  initialShop: Shop;
+  onExitToHome: () => void;
+  onOpenCustomerPortal: (slug: string, orderId?: string) => void;
+}
+
+const NAV_ITEMS: Array<{ id: DashboardTab; label: string; icon: typeof LayoutDashboard }> = [
+  { id: 'overview', label: 'সারসংক্ষেপ', icon: LayoutDashboard },
+  { id: 'orders', label: 'প্রিন্ট অর্ডার', icon: ListOrdered },
+  { id: 'devices', label: 'ডিভাইস', icon: Monitor },
+  { id: 'qr', label: 'QR ও লিংক', icon: QrCode },
+  { id: 'billing', label: 'বিল ও পেমেন্ট', icon: CreditCard },
+  { id: 'settings', label: 'সেটিংস', icon: Settings },
+];
+
+export function ShopDashboard({
+  initialShop,
+  onExitToHome,
+  onOpenCustomerPortal,
+}: ShopDashboardProps) {
+  const [tab, setTab] = useState<DashboardTab>('overview');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [shop, setShop] = useState<Shop>(initialShop);
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [orders, setOrders] = useState<PrintOrder[]>([]);
+  const [computers, setComputers] = useState<AgentComputer[]>([]);
+  const [agentLogs, setAgentLogs] = useState<AgentActivityLog[]>([]);
+  const [activePairingCode, setActivePairingCode] = useState<PairingCode | null>(null);
+  const [billing, setBilling] = useState<{
+    licensedDevices: number;
+    activePrinters: number;
+    referralBalance: number;
+    subscriptionStatus: SubscriptionStatus;
+    subscriptionActive: boolean;
+    subscriptionEndsAt: string;
+    invoices: BillingInvoice[];
+  } | null>(null);
+  const [liveToast, setLiveToast] = useState<string | null>(null);
+
+  const soundEnabledRef = useRef(shop.soundAlert);
+  soundEnabledRef.current = shop.soundAlert;
+
+  const refreshAll = useCallback(async () => {
+    const [shopRes, ordersRes, devicesRes, billingRes] = await Promise.all([
+      api.getShop({ shopId: shop.id }),
+      api.getOrders(shop.id, 'all'),
+      api.getDevices(shop.id),
+      api.getBilling(shop.id),
+    ]);
+    setShop(shopRes.shop);
+    setSummary(shopRes.summary);
+    setOrders(ordersRes.orders);
+    setComputers(devicesRes.computers);
+    setAgentLogs(devicesRes.agentLogs ?? []);
+    setActivePairingCode(devicesRes.activePairingCode);
+    setBilling({
+      licensedDevices: billingRes.licensedDevices,
+      activePrinters: billingRes.activePrinters,
+      referralBalance: billingRes.referralBalance,
+      subscriptionStatus: billingRes.subscriptionStatus,
+      subscriptionActive: billingRes.subscriptionActive,
+      subscriptionEndsAt: billingRes.subscriptionEndsAt,
+      invoices: billingRes.invoices,
+    });
+  }, [shop.id]);
+
+  useEffect(() => {
+    refreshAll().catch(() => {
+      // Initial fetch handled silently
+    });
+  }, [refreshAll]);
+
+  // Real-time SSE stream for instant incoming QR orders + sound alert chime
+  useEffect(() => {
+    const source = new EventSource(`/api/shop/${shop.id}/stream`);
+
+    source.addEventListener('order-created', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as { order: PrintOrder };
+        if (soundEnabledRef.current) {
+          playNewOrderChime();
+        }
+        setLiveToast(`নতুন অর্ডার! টোকেন #${toBnDigits(data.order.tokenNumber)} · ${formatBdt(data.order.totalPrice)}`);
+        setTimeout(() => setLiveToast(null), 5000);
+        refreshAll().catch(() => {});
+      } catch {
+        // Ignore malformed event
+      }
+    });
+
+    source.addEventListener('order-updated', () => {
+      refreshAll().catch(() => {});
+    });
+
+    source.addEventListener('devices-updated', () => {
+      refreshAll().catch(() => {});
+    });
+
+    source.addEventListener('shop-updated', () => {
+      refreshAll().catch(() => {});
+    });
+
+    return () => {
+      source.close();
+    };
+  }, [shop.id, refreshAll]);
+
+  const handleUpdateShop = async (patch: Partial<Shop>) => {
+    const res = await api.updateSettings(shop.id, patch);
+    setShop(res.shop);
+    setSummary(res.summary);
+  };
+
+  const pendingCount = summary?.pendingCount ?? orders.filter((o) => o.status === 'pending').length;
+  const activeTabLabel = NAV_ITEMS.find((n) => n.id === tab)?.label ?? 'ড্যাশবোর্ড';
+
+  return (
+    <div className="min-h-screen bg-[#f4f5f2] flex">
+      {/* Mobile Sidebar Backdrop */}
+      {sidebarOpen && (
+        <button
+          type="button"
+          className="fixed inset-0 z-40 bg-[#111318]/45 lg:hidden cursor-pointer"
+          onClick={() => setSidebarOpen(false)}
+          aria-label="সাইডবার বন্ধ করুন"
+        />
+      )}
+
+      {/* Left Sidebar mirroring real mudron.org dashboard */}
+      <aside
+        className={`no-print fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-white border-r border-[#111318]/12 flex flex-col transition-transform lg:translate-x-0 ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="h-16 px-5 border-b border-[#111318]/10 flex items-center justify-between">
+          <MudronLogo size="sm" onClick={onExitToHome} />
+          <button
+            type="button"
+            className="lg:hidden p-1.5 rounded-md hover:bg-[#111318]/5 cursor-pointer"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="মেনু বন্ধ করুন"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto" aria-label="ড্যাশবোর্ড মেনু">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setTab(item.id);
+                  setSidebarOpen(false);
+                }}
+                className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-[14px] font-semibold cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-[#1a56db] text-white'
+                    : 'text-[#111318]/75 hover:bg-[#111318]/5 hover:text-[#111318]'
+                }`}
+              >
+                <span className="flex items-center gap-3 whitespace-nowrap">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{item.label}</span>
+                </span>
+                {item.id === 'orders' && pendingCount > 0 && (
+                  <span
+                    className={`font-mono tabular-nums text-[12px] font-bold px-2 py-0.5 rounded-full ${
+                      active ? 'bg-[#ffe01b] text-[#111318]' : 'bg-[#fef3c7] text-[#92400e]'
+                    }`}
+                  >
+                    {toBnDigits(pendingCount)}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-[#111318]/10 space-y-3">
+          <div className="text-[13px]">
+            <div className="font-bold text-[#111318] truncate">{shop.ownerName}</div>
+            <div className="text-[#111318]/55 truncate font-mono text-[11px]">{shop.ownerEmail}</div>
+          </div>
+          <button
+            type="button"
+            onClick={onExitToHome}
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md border border-[#111318]/15 text-[13px] font-semibold text-[#111318]/80 hover:bg-[#f3f4f6] cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>হোম পেজে ফিরুন</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="no-print h-16 bg-white border-b border-[#111318]/10 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="lg:hidden p-2 -ml-2 rounded-md hover:bg-[#111318]/5 cursor-pointer"
+              aria-label="মেনু খুলুন"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="min-w-0">
+              <div className="text-[12px] text-[#111318]/55 truncate">{shop.name} · ড্যাশবোর্ড</div>
+              <h1 className="text-[17px] font-bold text-[#111318] m-0 leading-tight truncate">
+                {activeTabLabel}
+              </h1>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onOpenCustomerPortal(shop.slug)}
+            className="inline-flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#111318] bg-[#ffe01b] hover:bg-[#facc15] border border-[#111318]/20 rounded-md cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <ExternalLink className="w-4 h-4" />
+            <span>গ্রাহক অর্ডার লিংক</span>
+          </button>
+        </header>
+
+        {liveToast && (
+          <div
+            role="status"
+            className="no-print fixed bottom-5 right-5 z-50 bg-[#ffe01b] border-2 border-[#111318] rounded-xl px-5 py-3.5 offset-shadow-ink-sm flex items-center gap-3 text-[#111318] font-bold"
+          >
+            <Bell className="w-5 h-5" />
+            <span>{liveToast}</span>
+          </div>
+        )}
+
+        <main className="flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto">
+          {tab === 'overview' && (
+            <div className="space-y-6">
+              {/* Primary KPI Strip */}
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white border border-[#111318]/12 rounded-xl p-5">
+                  <div className="text-[13px] text-[#111318]/60">আজকের আয়</div>
+                  <div className="text-[28px] font-bold tabular-nums text-[#111318] mt-1">
+                    {formatBdt(summary?.todayRevenue ?? 0)}
+                  </div>
+                  <div className="text-[12px] text-[#111318]/55 mt-1 tabular-nums">
+                    বিকাশ {formatBdt(summary?.bkashRevenue ?? 0)} · ক্যাশ {formatBdt(summary?.cashRevenue ?? 0)}
+                  </div>
+                </div>
+
+                <div className="bg-white border border-[#111318]/12 rounded-xl p-5">
+                  <div className="text-[13px] text-[#111318]/60">অপেক্ষমান অর্ডার</div>
+                  <div className="text-[28px] font-bold tabular-nums text-[#b45309] mt-1">
+                    {toBnDigits(summary?.pendingCount ?? 0)}
+                  </div>
+                  <div className="text-[12px] text-[#111318]/55 mt-1">
+                    সম্পন্ন হয়েছে {toBnDigits(summary?.completedCount ?? 0)}টি
+                  </div>
+                </div>
+
+                <div className="bg-white border border-[#111318]/12 rounded-xl p-5">
+                  <div className="text-[13px] text-[#111318]/60">সক্রিয় প্রিন্টার</div>
+                  <div className="text-[28px] font-bold tabular-nums text-[#1a56db] mt-1">
+                    {toBnDigits(summary?.activePrintersCount ?? 0)}
+                  </div>
+                  <div className="text-[12px] text-[#111318]/55 mt-1">
+                    {toBnDigits(summary?.onlineComputersCount ?? 0)}টি কম্পিউটার অনলাইন
+                  </div>
+                </div>
+
+                <div className="bg-[#ecfeff] border border-[#06b6d4]/35 rounded-xl p-5">
+                  <div className="flex items-center gap-1.5 text-[13px] text-[#0891b2] font-semibold">
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>মুছে ফেলা ফাইল</span>
+                  </div>
+                  <div className="text-[28px] font-bold tabular-nums text-[#111318] mt-1">
+                    {toBnDigits(summary?.deletedFilesCount ?? 0)}
+                  </div>
+                  <div className="text-[12px] text-[#111318]/65 mt-1">প্রিন্টের পরপরই স্বয়ংক্রিয়</div>
+                </div>
+              </div>
+
+              {/* Recent Pending Orders Snapshot */}
+              <div className="bg-white border border-[#111318]/12 rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#111318]/10 flex items-center justify-between">
+                  <h2 className="text-[17px] font-bold text-[#111318] m-0">সাম্প্রতিক প্রিন্ট অর্ডার</h2>
+                  <button
+                    type="button"
+                    onClick={() => setTab('orders')}
+                    className="text-[13px] font-semibold text-[#1a56db] hover:underline cursor-pointer"
+                  >
+                    সব অর্ডার দেখুন
+                  </button>
+                </div>
+                <div className="divide-y divide-[#111318]/8">
+                  {orders.slice(0, 5).map((order) => (
+                    <div
+                      key={order.id}
+                      className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 text-[14px]"
+                    >
+                      <div className="flex items-center gap-4 min-w-0">
+                        <span className="font-mono font-bold tabular-nums text-[#1a56db]">
+                          #{toBnDigits(order.tokenNumber)}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[#111318] truncate">
+                            {order.customerName} · <span className="font-mono font-normal">{order.fileName}</span>
+                          </div>
+                          <div className="text-[12px] text-[#111318]/60">
+                            {order.assignedPrinterName || 'প্রিন্টার নির্ধারিত হয়নি'} ·{' '}
+                            {order.colorMode === 'color' ? 'রঙিন' : 'সাদা-কালো'} · {toBnDigits(order.copies)} কপি
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right font-mono tabular-nums font-bold text-[#111318]">
+                        {formatBdt(order.totalPrice)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'orders' && (
+            <OrdersTab
+              shop={shop}
+              orders={orders}
+              computers={computers}
+              onRefresh={refreshAll}
+              onUpdateShop={handleUpdateShop}
+              onOpenCustomerOrder={(orderId) => onOpenCustomerPortal(shop.slug, orderId)}
+            />
+          )}
+
+          {tab === 'devices' && (
+            <DevicesTab
+              shopId={shop.id}
+              shopName={shop.name}
+              computers={computers}
+              agentLogs={agentLogs}
+              licensedDevices={billing?.licensedDevices ?? shop.licensedDevices}
+              subscriptionActive={billing?.subscriptionActive ?? summary?.subscriptionActive ?? shop.subscriptionStatus === 'active'}
+              subscriptionStatus={billing?.subscriptionStatus ?? summary?.subscriptionStatus ?? shop.subscriptionStatus}
+              activePairingCode={activePairingCode}
+              onRefresh={refreshAll}
+              onOpenBilling={() => setTab('billing')}
+            />
+          )}
+
+          {tab === 'qr' && (
+            <QrPosterTab
+              shop={shop}
+              onOpenCustomerPortal={() => onOpenCustomerPortal(shop.slug)}
+            />
+          )}
+
+          {tab === 'billing' && billing && (
+            <BillingTab
+              shopId={shop.id}
+              licensedDevices={billing.licensedDevices}
+              activePrinters={billing.activePrinters}
+              referralBalance={billing.referralBalance}
+              subscriptionActive={billing.subscriptionActive}
+              subscriptionStatus={billing.subscriptionStatus}
+              subscriptionEndsAt={billing.subscriptionEndsAt}
+              invoices={billing.invoices}
+              onRefresh={refreshAll}
+            />
+          )}
+
+          {tab === 'settings' && (
+            <SettingsTab shop={shop} onSave={handleUpdateShop} />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

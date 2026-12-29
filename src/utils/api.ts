@@ -1,0 +1,173 @@
+import type {
+  AgentActivityLog,
+  AgentComputer,
+  BillingInvoice,
+  DashboardSummary,
+  PairingCode,
+  PrintOrder,
+  Shop,
+} from '../shared/types.ts';
+
+async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(options?.headers ?? {}) },
+    ...options,
+  });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'সার্ভারে সমস্যা হয়েছে। আবার চেষ্টা করুন।');
+  }
+  return data;
+}
+
+export const api = {
+  login: (payload: {
+    email?: string;
+    name?: string;
+    createNewShop?: boolean;
+    shopName?: string;
+    phone?: string;
+    address?: string;
+    slug?: string;
+  }) => requestJson<{ shop: Shop; summary: DashboardSummary }>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  }),
+
+  getShop: (params?: { slug?: string; shopId?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.slug) qs.set('slug', params.slug);
+    if (params?.shopId) qs.set('shopId', params.shopId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<{ shop: Shop; summary: DashboardSummary }>(`/api/shop${suffix}`);
+  },
+
+  getPublicShop: (slug: string) =>
+    requestJson<{
+      shop: Pick<
+        Shop,
+        'id' | 'slug' | 'name' | 'address' | 'phone' | 'pricing' | 'cashEnabled' | 'bkashEnabled' | 'bkashMerchantNumber'
+      >;
+      capabilities: { supportsColor: boolean; supportsA3: boolean; supportsDuplex: boolean };
+      activeQueueCount: number;
+    }>(`/api/shops/${encodeURIComponent(slug)}`),
+
+  updateSettings: (shopId: string, payload: Partial<Shop>) =>
+    requestJson<{ shop: Shop; summary: DashboardSummary }>(`/api/shop/${shopId}/settings`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  getOrders: (shopId: string, status = 'all') =>
+    requestJson<{ orders: PrintOrder[]; summary: DashboardSummary }>(
+      `/api/shop/${shopId}/orders?status=${encodeURIComponent(status)}`,
+    ),
+
+  getOrder: (orderId: string) =>
+    requestJson<{
+      order: PrintOrder;
+      shopName: string;
+      shopPhone: string;
+      shopAddress: string;
+      queueAhead: number;
+    }>(`/api/orders/${encodeURIComponent(orderId)}`),
+
+  createOrder: (slug: string, payload: Record<string, unknown>) =>
+    requestJson<{ order: PrintOrder; queueAhead: number; routeReason: string | null }>(
+      `/api/shops/${encodeURIComponent(slug)}/orders`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  printBatch: (orderIds: string[]) =>
+    requestJson<{ startedCount: number; startedIds: string[] }>('/api/orders/print-batch', {
+      method: 'POST',
+      body: JSON.stringify({ orderIds }),
+    }),
+
+  markOrderPaid: (orderId: string) =>
+    requestJson<{ order: PrintOrder; summary: DashboardSummary }>(`/api/orders/${orderId}/mark-paid`, {
+      method: 'POST',
+    }),
+
+  retryOrder: (orderId: string) =>
+    requestJson<{ ok: boolean }>(`/api/orders/${orderId}/retry`, { method: 'POST' }),
+
+  failOrder: (orderId: string) =>
+    requestJson<{ order: PrintOrder; summary: DashboardSummary }>(`/api/orders/${orderId}/fail`, {
+      method: 'POST',
+    }),
+
+  cancelOrder: (orderId: string) =>
+    requestJson<{ order: PrintOrder; summary: DashboardSummary }>(`/api/orders/${orderId}/cancel`, {
+      method: 'POST',
+    }),
+
+  getDevices: (shopId: string) =>
+    requestJson<{
+      computers: AgentComputer[];
+      licensedDevices: number;
+      activePairingCode: PairingCode | null;
+      agentLogs: AgentActivityLog[];
+      summary: DashboardSummary;
+    }>(`/api/shop/${shopId}/devices`),
+
+  createPairingCode: (shopId: string) =>
+    requestJson<{ pairingCode: PairingCode }>(`/api/shop/${shopId}/pairing-code`, {
+      method: 'POST',
+    }),
+
+  pairSimulatedAgent: (payload: { code: string; hostname?: string; osVersion?: string }) =>
+    requestJson<{ computer: AgentComputer; agentToken: string }>('/api/agent/pair', {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, isDemo: true }),
+    }),
+
+  togglePrinter: (
+    shopId: string,
+    computerId: string,
+    printerId: string,
+    payload: { enabled?: boolean; status?: 'ready' | 'busy' | 'offline' | 'paper_jam' },
+  ) =>
+    requestJson<{ printer: AgentComputer['printers'][number]; summary: DashboardSummary }>(
+      `/api/shop/${shopId}/computers/${computerId}/printers/${printerId}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
+
+  deleteComputer: (shopId: string, computerId: string) =>
+    requestJson<{ ok: boolean }>(`/api/shop/${shopId}/computers/${computerId}`, {
+      method: 'DELETE',
+    }),
+
+  getBilling: (shopId: string) =>
+    requestJson<{
+      ratePerDevice: number;
+      licensedDevices: number;
+      activePrinters: number;
+      referralBalance: number;
+      subscriptionStatus: 'active' | 'inactive' | 'expired';
+      subscriptionActive: boolean;
+      trialEndsAt: string;
+      subscriptionEndsAt: string;
+      invoices: BillingInvoice[];
+    }>(`/api/shop/${shopId}/billing`),
+
+  payBilling: (
+    shopId: string,
+    payload: {
+      deviceCount: number;
+      months: 1 | 3 | 6 | 12;
+      applyReferralCredit: boolean;
+      paymentMethod: 'bkash' | 'nagad' | 'card';
+    },
+  ) =>
+    requestJson<{ invoice: BillingInvoice; shop: Shop; summary: DashboardSummary }>(
+      `/api/shop/${shopId}/billing/pay`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  simulateExpiry: (shopId: string) =>
+    requestJson<{ shop: Shop; summary: DashboardSummary }>(
+      `/api/shop/${shopId}/billing/simulate-expiry`,
+      { method: 'POST' },
+    ),
+};

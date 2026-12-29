@@ -1,0 +1,145 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Hind Siliguri", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-display: "Hind Siliguri", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-paper: #fafaf8;
+  --color-ink: #111318;
+  --color-cobalt: #1a56db;
+  --color-cobalt-dark: #1342ab;
+  --color-cyan-print: #06b6d4;
+  --color-magenta-print: #e11d74;
+  --color-yellow-print: #ffe01b;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    font-family: inherit;
+  }
+}
+
+.paper-grid {
+  background-color: #fafaf8;
+  background-image: radial-gradient(rgba(17, 19, 24, 0.085) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.offset-shadow-ink {
+  box-shadow: 0 5px 0 0 #111318;
+}
+
+.offset-shadow-ink-sm {
+  box-shadow: 0 3px 0 0 #111318;
+}
+
+.offset-shadow-cobalt {
+  box-shadow: 0 4px 0 0 #111318;
+}
+
+.ticket-receipt-bottom {
+  background-image:
+    linear-gradient(135deg, transparent 50%, #fafaf8 50%),
+    linear-gradient(225deg, transparent 50%, #fafaf8 50%);
+  background-size: 16px 16px;
+  background-repeat: repeat-x;
+  background-position: bottom left;
+}
+
+.ticket-jagged {
+  position: relative;
+}
+
+.ticket-jagged::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  bottom: -10px;
+  height: 11px;
+  background:
+    linear-gradient(-45deg, transparent 6px, #ffffff 0) 0 0 / 12px 11px repeat-x,
+    linear-gradient(45deg, transparent 6px, #ffffff 0) 0 0 / 12px 11px repeat-x;
+  filter: drop-shadow(0 1px 0 rgba(17, 19, 24, 0.14));
+}
+
+@keyframes marqueeScroll {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marqueeScroll 32s linear infinite;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+@keyframes toastPop {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) rotate(-2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) rotate(-1.5deg);
+  }
+}
+
+.animate-toast-pop {
+  animation: toastPop 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.highlighter-mark {
+  background-image: linear-gradient(transparent 62%, #ffe01b 62%, #ffe01b 92%, transparent 92%);
+  padding-inline: 0.08em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-only-poster {
+    display: block !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    border: 2px solid #111318 !important;
+  }
+}

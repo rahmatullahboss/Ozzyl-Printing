@@ -1,0 +1,677 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Clock,
+  FileText,
+  Minus,
+  Plus,
+  Printer,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
+  calculateOrderPrice,
+  countPdfPagesFromBuffer,
+  formatBdt,
+  formatFileSize,
+  parsePageRange,
+  toBnDigits,
+} from '../shared/mudronCore.ts';
+import type {
+  ColorMode,
+  PaperSize,
+  PaymentMethod,
+  PrintOrder,
+  PrintSide,
+  ShopPricing,
+} from '../shared/types.ts';
+import { api } from '../utils/api.ts';
+import { MudronLogo } from './MudronLogo.tsx';
+
+interface CustomerPortalProps {
+  shopSlug: string;
+  initialOrderId?: string | null;
+  onBackHome: () => void;
+  onOpenDashboard: () => void;
+}
+
+const SAMPLE_FILES = [
+  { name: 'assignment-cse.pdf', size: 842_000, pages: 8, label: 'Assignment (৮ পৃ.)' },
+  { name: 'NID-copy.pdf', size: 245_000, pages: 1, label: 'NID Copy (১ পৃ.)' },
+  { name: 'CV-final.pdf', size: 410_000, pages: 2, label: 'CV Final (২ পৃ.)' },
+];
+
+export function CustomerPortal({
+  shopSlug,
+  initialOrderId = null,
+  onBackHome,
+  onOpenDashboard,
+}: CustomerPortalProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [loadingShop, setLoadingShop] = useState(true);
+  const [shopError, setShopError] = useState('');
+  const [shop, setShop] = useState<{
+    id: string;
+    slug: string;
+    name: string;
+    address: string;
+    phone: string;
+    pricing: ShopPricing;
+    cashEnabled: boolean;
+    bkashEnabled: boolean;
+    bkashMerchantNumber: string;
+  } | null>(null);
+  const [queueCount, setQueueCount] = useState(0);
+
+  // Form state
+  const [fileName, setFileName] = useState('');
+  const [fileSizeBytes, setFileSizeBytes] = useState(0);
+  const [fileMimeType, setFileMimeType] = useState('application/pdf');
+  const [fileDataUrl, setFileDataUrl] = useState<string | undefined>(undefined);
+  const [totalPdfPages, setTotalPdfPages] = useState(1);
+  const [pageRange, setPageRange] = useState('সব');
+  const [colorMode, setColorMode] = useState<ColorMode>('bw');
+  const [paperSize, setPaperSize] = useState<PaperSize>('A4');
+  const [printSide, setPrintSide] = useState<PrintSide>('single');
+  const [copies, setCopies] = useState(1);
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [bkashTrxId, setBkashTrxId] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  // Active order tracking state
+  const [trackedOrderId, setTrackedOrderId] = useState<string | null>(initialOrderId);
+  const [trackedOrder, setTrackedOrder] = useState<PrintOrder | null>(null);
+  const [queueAhead, setQueueAhead] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingShop(true);
+    api
+      .getPublicShop(shopSlug)
+      .then((res) => {
+        if (!active) return;
+        setShop(res.shop);
+        setQueueCount(res.activeQueueCount);
+        setPaymentMethod(res.shop.bkashEnabled ? 'bkash' : 'cash');
+      })
+      .catch((err) => {
+        if (!active) return;
+        setShopError(err instanceof Error ? err.message : 'দোকান লোড করা যায়নি।');
+      })
+      .finally(() => {
+        if (active) setLoadingShop(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shopSlug]);
+
+  // Poll live order tracker
+  useEffect(() => {
+    if (!trackedOrderId) return;
+    let active = true;
+    const poll = () => {
+      api
+        .getOrder(trackedOrderId)
+        .then((res) => {
+          if (!active) return;
+          setTrackedOrder(res.order);
+          setQueueAhead(res.queueAhead);
+        })
+        .catch(() => {
+          // Ignore transient polling failures
+        });
+    };
+    poll();
+    const timer = setInterval(poll, 1800);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [trackedOrderId]);
+
+  const handleFileSelected = async (file: File | null) => {
+    if (!file) return;
+    setFormError('');
+    setFileName(file.name);
+    setFileSizeBytes(file.size);
+    setFileMimeType(file.type || 'application/pdf');
+    setPageRange('সব');
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : undefined;
+      setFileDataUrl(result);
+    };
+    reader.readAsDataURL(file);
+
+    if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+      try {
+        const text = await file.text();
+        const detected = countPdfPagesFromBuffer(text);
+        setTotalPdfPages(Math.max(1, detected));
+      } catch {
+        setTotalPdfPages(1);
+      }
+    } else {
+      setTotalPdfPages(1);
+    }
+  };
+
+  const handlePickSample = (sample: (typeof SAMPLE_FILES)[number]) => {
+    setFormError('');
+    setFileName(sample.name);
+    setFileSizeBytes(sample.size);
+    setFileMimeType('application/pdf');
+    setTotalPdfPages(sample.pages);
+    setPageRange('সব');
+    setFileDataUrl(undefined);
+  };
+
+  const rangeCheck = parsePageRange(pageRange, totalPdfPages);
+  const effectivePrice = shop
+    ? calculateOrderPrice({
+        selectedPagesCount: rangeCheck.valid ? rangeCheck.pages.length : totalPdfPages,
+        copies,
+        colorMode,
+        paperSize,
+        printSide,
+        pricing: shop.pricing,
+      })
+    : { unitPrice: 0, totalSheets: 0, totalPrice: 0 };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!shop) return;
+    setFormError('');
+    if (!fileName) {
+      setFormError('প্রথমে একটি PDF বা ছবি ফাইল আপলোড করুন।');
+      return;
+    }
+    if (!rangeCheck.valid) {
+      setFormError(rangeCheck.error ?? 'সঠিক পৃষ্ঠা রেঞ্জ লিখুন।');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await api.createOrder(shop.slug, {
+        customerName,
+        customerPhone,
+        fileName,
+        fileSizeBytes,
+        fileMimeType,
+        fileDataUrl,
+        totalPdfPages,
+        pageRange,
+        copies,
+        colorMode,
+        paperSize,
+        printSide,
+        paymentMethod,
+        bkashTrxId: paymentMethod === 'bkash' ? bkashTrxId : undefined,
+      });
+      setTrackedOrder(res.order);
+      setTrackedOrderId(res.order.id);
+      setQueueAhead(res.queueAhead);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'অর্ডার পাঠানো যায়নি।');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen paper-grid flex flex-col">
+      <header className="bg-white border-b border-[#111318]/10 sticky top-0 z-30">
+        <div className="max-w-3xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="p-2 -ml-2 rounded-md text-[#111318]/70 hover:text-[#111318] hover:bg-[#111318]/5 cursor-pointer"
+              aria-label="হোম পেজে ফিরুন"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <MudronLogo size="sm" onClick={onBackHome} />
+          </div>
+          <button
+            type="button"
+            onClick={onOpenDashboard}
+            className="text-[13px] font-semibold text-[#1a56db] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            দোকান ড্যাশবোর্ড
+          </button>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-3xl w-full mx-auto px-4 py-8">
+        {loadingShop ? (
+          <div className="bg-white border border-[#111318]/15 rounded-2xl p-8 text-center text-[#111318]/65">
+            দোকানের তথ্য লোড হচ্ছে...
+          </div>
+        ) : shopError || !shop ? (
+          <div className="bg-white border border-[#111318]/15 rounded-2xl p-8 text-center space-y-4">
+            <p className="text-[#b91c1c] font-semibold m-0">{shopError || 'দোকান পাওয়া যায়নি।'}</p>
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="px-5 py-2.5 bg-[#1a56db] text-white font-semibold rounded-md cursor-pointer"
+            >
+              হোম পেজে ফিরুন
+            </button>
+          </div>
+        ) : trackedOrder ? (
+          /* Live Order Tracker View */
+          <div className="space-y-5">
+            <div className="bg-white border-2 border-[#111318] rounded-2xl p-6 sm:p-8 offset-shadow-ink space-y-6">
+              <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-dashed border-[#111318]/20">
+                <div>
+                  <p className="text-[13px] font-medium text-[#111318]/60 m-0">{shop.name} · লাইভ টোকেন</p>
+                  <div className="text-[48px] font-bold tabular-nums text-[#111318] leading-none mt-1">
+                    #{toBnDigits(trackedOrder.tokenNumber)}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <p className="text-[13px] text-[#111318]/60 m-0">মোট বিল</p>
+                  <div className="text-[28px] font-bold tabular-nums text-[#1a56db] mt-1">
+                    {formatBdt(trackedOrder.totalPrice)}
+                  </div>
+                  <p className="text-[13px] text-[#111318]/70 m-0">
+                    {trackedOrder.paymentMethod === 'bkash' ? 'বিকাশ পরিশোধিত' : trackedOrder.paymentStatus === 'paid' ? 'ক্যাশ পরিশোধিত' : 'কাউন্টারে ক্যাশ দিন'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Status Banner */}
+              <div
+                className={`p-5 rounded-xl border flex items-center gap-4 ${
+                  trackedOrder.status === 'completed'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : trackedOrder.status === 'printing'
+                      ? 'bg-blue-50 border-blue-200 text-blue-900'
+                      : trackedOrder.status === 'failed'
+                        ? 'bg-red-50 border-red-200 text-red-900'
+                        : 'bg-[#fef9c3] border-[#eab308]/40 text-[#111318]'
+                }`}
+              >
+                {trackedOrder.status === 'completed' ? (
+                  <CheckCircle2 className="w-8 h-8 text-emerald-600 shrink-0" />
+                ) : trackedOrder.status === 'printing' ? (
+                  <Printer className="w-8 h-8 text-[#1a56db] shrink-0" />
+                ) : (
+                  <Clock className="w-8 h-8 text-[#ca8a04] shrink-0" />
+                )}
+                <div>
+                  <div className="text-[19px] font-bold">
+                    {trackedOrder.status === 'completed'
+                      ? 'প্রিন্ট সম্পন্ন! কাউন্টার থেকে কাগজ সংগ্রহ করুন।'
+                      : trackedOrder.status === 'printing'
+                        ? `${trackedOrder.assignedPrinterName || 'প্রিন্টারে'} প্রিন্ট হচ্ছে...`
+                        : trackedOrder.status === 'failed'
+                          ? 'প্রিন্টে সমস্যা হয়েছে — দোকানদার পুনরায় চেষ্টা করবেন।'
+                          : trackedOrder.status === 'cancelled'
+                            ? 'অর্ডারটি বাতিল হয়েছে।'
+                            : queueAhead === 0
+                              ? 'আপনার অর্ডারটি লাইনের প্রথমে আছে'
+                              : `আপনার আগে ${toBnDigits(queueAhead)}টি অর্ডার আছে`}
+                  </div>
+                  <p className="text-[14px] opacity-80 m-0 mt-0.5">
+                    {trackedOrder.fileName} · {toBnDigits(trackedOrder.selectedPagesCount)} পৃষ্ঠা × {toBnDigits(trackedOrder.copies)} কপি · {trackedOrder.colorMode === 'color' ? 'রঙিন' : 'সাদা-কালো'} · {trackedOrder.paperSize}
+                  </p>
+                </div>
+              </div>
+
+              {/* Privacy Auto-Delete Proof */}
+              <div className="flex items-center gap-3 p-4 rounded-xl bg-[#ecfeff] border border-[#06b6d4]/35 text-[14px] text-[#111318]">
+                {trackedOrder.fileDeleted ? (
+                  <>
+                    <Trash2 className="w-5 h-5 text-[#e11d74] shrink-0" />
+                    <span>
+                      নিরাপত্তা নিশ্চিত: <strong className="font-mono">{trackedOrder.fileName}</strong> সার্ভার থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে।
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="w-5 h-5 text-[#0891b2] shrink-0" />
+                    <span>প্রিন্ট শেষ হওয়ামাত্র আপনার ফাইল স্বয়ংক্রিয়ভাবে মুছে ফেলা হবে।</span>
+                  </>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrackedOrderId(null);
+                    setTrackedOrder(null);
+                    setFileName('');
+                    setFileDataUrl(undefined);
+                  }}
+                  className="px-5 py-3 bg-[#1a56db] hover:bg-[#1342ab] text-white font-semibold rounded-md cursor-pointer"
+                >
+                  আরেকটি ফাইল পাঠান
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenDashboard}
+                  className="px-5 py-3 bg-white border border-[#111318]/20 text-[#111318] font-semibold rounded-md hover:bg-[#f3f4f6] cursor-pointer"
+                >
+                  দোকান ড্যাশবোর্ডে দেখুন
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* Upload & Order Form */
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <div className="bg-white border border-[#111318]/15 rounded-2xl p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h1 className="text-[22px] font-bold text-[#111318] m-0">{shop.name}</h1>
+                <p className="text-[14px] text-[#111318]/65 m-0 mt-0.5">{shop.address}</p>
+              </div>
+              <div className="text-right text-[13px] text-[#111318]/75">
+                <div className="font-semibold text-[#111318] font-mono tabular-nums">
+                  লাইনে আছে: {toBnDigits(queueCount)}টি অর্ডার
+                </div>
+                <div>ফাইল প্রিন্টের পর মুছে যায়</div>
+              </div>
+            </div>
+
+            {formError && (
+              <div role="alert" className="p-4 rounded-xl bg-[#fef2f2] border border-[#dc2626]/30 text-[14px] font-medium text-[#b91c1c]">
+                {formError}
+              </div>
+            )}
+
+            {/* Step 1: Upload File */}
+            <section className="bg-white border border-[#111318]/15 rounded-2xl p-5 sm:p-6 space-y-4">
+              <h2 className="text-[17px] font-bold text-[#111318] m-0">১. ফাইল নির্বাচন করুন (PDF বা ছবি)</h2>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,image/*"
+                className="sr-only"
+                onChange={(e) => handleFileSelected(e.target.files?.[0] ?? null)}
+                aria-label="PDF বা ছবি ফাইল নির্বাচন করুন"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full py-8 px-4 border-2 border-dashed border-[#111318]/25 hover:border-[#1a56db] rounded-xl bg-[#fafaf8] flex flex-col items-center gap-2 cursor-pointer transition-colors"
+              >
+                {fileName ? (
+                  <>
+                    <FileText className="w-8 h-8 text-[#1a56db]" />
+                    <span className="font-mono font-semibold text-[#111318]">{fileName}</span>
+                    <span className="text-[13px] text-[#111318]/65 font-mono tabular-nums">
+                      {formatFileSize(fileSizeBytes)} · {toBnDigits(totalPdfPages)} পৃষ্ঠা (পরিবর্তন করতে ক্লিক করুন)
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-8 h-8 text-[#1a56db]" />
+                    <span className="font-semibold text-[#111318]">PDF বা ছবি আপলোড করতে চাপুন</span>
+                    <span className="text-[13px] text-[#111318]/60">সর্বোচ্চ ১২ MB · NID, CV, অ্যাসাইনমেন্ট</span>
+                  </>
+                )}
+              </button>
+
+              <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                <span className="text-[#111318]/60">দ্রুত টেস্ট ফাইল:</span>
+                {SAMPLE_FILES.map((sample) => (
+                  <button
+                    key={sample.name}
+                    type="button"
+                    onClick={() => handlePickSample(sample)}
+                    className={`px-3 py-1.5 rounded-md border font-medium cursor-pointer transition-colors ${
+                      fileName === sample.name
+                        ? 'bg-[#eff6ff] border-[#1a56db] text-[#1a56db]'
+                        : 'bg-white border-[#111318]/15 text-[#111318]/75 hover:border-[#111318]/40'
+                    }`}
+                  >
+                    {sample.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* Step 2: Print Options */}
+            <section className="bg-white border border-[#111318]/15 rounded-2xl p-5 sm:p-6 space-y-5">
+              <h2 className="text-[17px] font-bold text-[#111318] m-0">২. প্রিন্টের ধরন</h2>
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <span className="block text-[13px] font-semibold text-[#111318]/75 mb-2">রঙ</span>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#f3f4f6] rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setColorMode('bw')}
+                      className={`py-2.5 text-[14px] font-semibold rounded-md cursor-pointer ${
+                        colorMode === 'bw' ? 'bg-white text-[#111318] shadow-sm' : 'text-[#111318]/65'
+                      }`}
+                    >
+                      সাদা-কালো
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setColorMode('color')}
+                      className={`py-2.5 text-[14px] font-semibold rounded-md cursor-pointer ${
+                        colorMode === 'color' ? 'bg-white text-[#e11d74] shadow-sm' : 'text-[#111318]/65'
+                      }`}
+                    >
+                      রঙিন
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <span className="block text-[13px] font-semibold text-[#111318]/75 mb-2">পৃষ্ঠার পাশ</span>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#f3f4f6] rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setPrintSide('single')}
+                      className={`py-2.5 text-[14px] font-semibold rounded-md cursor-pointer ${
+                        printSide === 'single' ? 'bg-white text-[#111318] shadow-sm' : 'text-[#111318]/65'
+                      }`}
+                    >
+                      এক পিঠ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPrintSide('duplex')}
+                      className={`py-2.5 text-[14px] font-semibold rounded-md cursor-pointer ${
+                        printSide === 'duplex' ? 'bg-white text-[#111318] shadow-sm' : 'text-[#111318]/65'
+                      }`}
+                    >
+                      দুই পিঠ (Duplex)
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-3 gap-4">
+                <div>
+                  <label htmlFor="paper-size" className="block text-[13px] font-semibold text-[#111318]/75 mb-1.5">
+                    কাগজের সাইজ
+                  </label>
+                  <select
+                    id="paper-size"
+                    value={paperSize}
+                    onChange={(e) => setPaperSize(e.target.value as PaperSize)}
+                    className="w-full px-3 py-2.5 text-[14px] font-medium bg-white border border-[#111318]/20 rounded-md"
+                  >
+                    <option value="A4">A4</option>
+                    <option value="Legal">Legal (১.৫×)</option>
+                    <option value="A3">A3 (২×)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="page-count" className="block text-[13px] font-semibold text-[#111318]/75 mb-1.5">
+                    মোট পৃষ্ঠা
+                  </label>
+                  <input
+                    id="page-count"
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={totalPdfPages}
+                    onChange={(e) => setTotalPdfPages(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full px-3 py-2.5 text-[14px] font-mono tabular-nums border border-[#111318]/20 rounded-md"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="page-range" className="block text-[13px] font-semibold text-[#111318]/75 mb-1.5">
+                    পৃষ্ঠা রেঞ্জ
+                  </label>
+                  <input
+                    id="page-range"
+                    type="text"
+                    value={pageRange}
+                    onChange={(e) => setPageRange(e.target.value)}
+                    placeholder="সব অথবা 1-3, 5"
+                    className="w-full px-3 py-2.5 text-[14px] border border-[#111318]/20 rounded-md"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-[#111318]/10">
+                <span className="text-[14px] font-semibold text-[#111318]">কপির সংখ্যা</span>
+                <div className="inline-flex items-center border border-[#111318]/20 rounded-md overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setCopies((c) => Math.max(1, c - 1))}
+                    className="p-2 hover:bg-[#111318]/5 cursor-pointer"
+                    aria-label="কপি কমান"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <span className="px-4 font-mono font-bold tabular-nums">{toBnDigits(copies)}</span>
+                  <button
+                    type="button"
+                    onClick={() => setCopies((c) => Math.min(100, c + 1))}
+                    className="p-2 hover:bg-[#111318]/5 cursor-pointer"
+                    aria-label="কপি বাড়ান"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* Step 3: Customer Info & Payment */}
+            <section className="bg-white border border-[#111318]/15 rounded-2xl p-5 sm:p-6 space-y-4">
+              <h2 className="text-[17px] font-bold text-[#111318] m-0">৩. আপনার তথ্য ও পেমেন্ট</h2>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="cust-name" className="block text-[13px] font-semibold text-[#111318]/75 mb-1.5">
+                    আপনার নাম
+                  </label>
+                  <input
+                    id="cust-name"
+                    type="text"
+                    required
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    placeholder="যেমন: তানভীর আহমেদ"
+                    className="w-full px-3.5 py-2.5 text-[14px] border border-[#111318]/20 rounded-md focus:outline-none focus:border-[#1a56db]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cust-phone" className="block text-[13px] font-semibold text-[#111318]/75 mb-1.5">
+                    মোবাইল নম্বর
+                  </label>
+                  <input
+                    id="cust-phone"
+                    type="tel"
+                    required
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    placeholder="017XXXXXXXX"
+                    className="w-full px-3.5 py-2.5 text-[14px] font-mono border border-[#111318]/20 rounded-md focus:outline-none focus:border-[#1a56db]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3 pt-1">
+                {shop.bkashEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('bkash')}
+                    className={`p-4 rounded-xl border-2 text-left cursor-pointer transition-colors ${
+                      paymentMethod === 'bkash'
+                        ? 'border-[#e11d74] bg-[#fdf2f8]'
+                        : 'border-[#111318]/15 bg-white hover:border-[#111318]/35'
+                    }`}
+                  >
+                    <div className="font-bold text-[#e11d74]">বিকাশ মার্চেন্ট</div>
+                    <div className="text-[13px] text-[#111318]/65 mt-0.5 font-mono">
+                      {shop.bkashMerchantNumber}
+                    </div>
+                  </button>
+                )}
+                {shop.cashEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('cash')}
+                    className={`p-4 rounded-xl border-2 text-left cursor-pointer transition-colors ${
+                      paymentMethod === 'cash'
+                        ? 'border-[#1a56db] bg-[#eff6ff]'
+                        : 'border-[#111318]/15 bg-white hover:border-[#111318]/35'
+                    }`}
+                  >
+                    <div className="font-bold text-[#111318]">ক্যাশ (কাউন্টারে)</div>
+                    <div className="text-[13px] text-[#111318]/65 mt-0.5">কাগজ নেওয়ার সময় টাকা দিন</div>
+                  </button>
+                )}
+              </div>
+
+              {paymentMethod === 'bkash' && (
+                <div>
+                  <label htmlFor="bkash-trx" className="block text-[13px] font-semibold text-[#111318]/75 mb-1.5">
+                    বিকাশ TrxID (ঐচ্ছিক — ডেমো মোডে খালি রাখলেও চলবে)
+                  </label>
+                  <input
+                    id="bkash-trx"
+                    type="text"
+                    value={bkashTrxId}
+                    onChange={(e) => setBkashTrxId(e.target.value)}
+                    placeholder="যেমন: BL84K92P1X"
+                    className="w-full px-3.5 py-2.5 text-[14px] font-mono border border-[#111318]/20 rounded-md"
+                  />
+                </div>
+              )}
+            </section>
+
+            {/* Price Summary & Submit */}
+            <div className="bg-[#111318] text-white rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 offset-shadow-cobalt">
+              <div>
+                <div className="text-[13px] text-white/70 font-mono tabular-nums">
+                  {toBnDigits(effectivePrice.totalSheets)}টি কাগজ · প্রতি ইউনিট {formatBdt(effectivePrice.unitPrice)}
+                </div>
+                <div className="text-[30px] font-bold font-mono tabular-nums text-[#ffe01b] leading-tight">
+                  মোট {formatBdt(effectivePrice.totalPrice)}
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-7 py-3.5 text-[16px] font-bold text-[#111318] bg-[#ffe01b] hover:bg-[#facc15] disabled:opacity-60 rounded-md cursor-pointer transition-colors whitespace-nowrap"
+              >
+                {submitting ? 'পাঠানো হচ্ছে...' : 'প্রিন্ট অর্ডার নিশ্চিত করুন'}
+              </button>
+            </div>
+          </form>
+        )}
+      </main>
+    </div>
+  );
+}

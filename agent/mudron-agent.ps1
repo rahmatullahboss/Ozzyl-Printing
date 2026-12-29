@@ -1,0 +1,345 @@
+<#
+.SYNOPSIS
+  Mudron Print Agent v1.4.0 for Windows 10/11 (64-bit)
+  Connects shop printers to the Mudron QR Print Server using SumatraPDF.
+#>
+param(
+  [string]$ServerUrl = "__SERVER_URL__",
+  [string]$PairingCode = "",
+  [switch]$Headless
+)
+
+$ErrorActionPreference = "Stop"
+if ([string]::IsNullOrWhiteSpace($ServerUrl) -or $ServerUrl -eq "__SERVER_URL__") {
+  $ServerUrl = "http://localhost:3000"
+}
+$ServerUrl = $ServerUrl.TrimEnd("/")
+
+$AgentVersion = "1.4.0"
+$DataDir = Join-Path $env:APPDATA "MudronAgent"
+$TempJobDir = Join-Path $env:TEMP "MudronJobs"
+$ConfigPath = Join-Path $DataDir "config.json"
+$SumatraPath = Join-Path $DataDir "SumatraPDF.exe"
+$SumatraDownloadUrl = "https://www.sumatrapdfreader.org/dl/rel/3.5.2/SumatraPDF-3.5.2-64.zip"
+
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+New-Item -ItemType Directory -Force -Path $TempJobDir | Out-Null
+
+# Virtual / unsupported printer filter (matches mudron.org/printers)
+$ExcludedPatterns = @(
+  "Microsoft Print to PDF",
+  "Microsoft XPS",
+  "OneNote",
+  "Fax",
+  "Adobe PDF",
+  "Foxit",
+  "CutePDF",
+  "PrimoPDF",
+  "PDFCreator",
+  "POS-",
+  "Thermal",
+  "Receipt",
+  "Barcode",
+  "Zebra"
+)
+
+function Get-MudronPrinters {
+  $list = @()
+  try {
+    $printers = Get-Printer -ErrorAction Stop
+    foreach ($p in $printers) {
+      $skip = $false
+      foreach ($pat in $ExcludedPatterns) {
+        if ($p.Name -like "*$pat*" -or $p.DriverName -like "*$pat*") {
+          $skip = $true
+          break
+        }
+      }
+      if ($skip) { continue }
+
+      $isColor = $false
+      $isDuplex = $false
+      try {
+        $cfg = Get-PrintConfiguration -PrinterName $p.Name -ErrorAction SilentlyContinue
+        if ($cfg) {
+          $isColor = [bool]$cfg.Color
+          $isDuplex = ($cfg.DuplexingMode -ne "OneSided" -and $null -ne $cfg.DuplexingMode)
+        }
+      } catch {}
+
+      $list += @{
+        Name = $p.Name
+        DriverName = $p.DriverName
+        PortName = $p.PortName
+        PrinterStatus = "$($p.PrinterStatus)"
+        Color = $isColor
+        Duplex = $isDuplex
+        PaperSizes = @("A4")
+      }
+    }
+  } catch {
+    Write-Warning "Get-Printer failed: $($_.Exception.Message)"
+  }
+  return $list
+}
+
+function Secure-DeleteFile([string]$Path) {
+  if (Test-Path -LiteralPath $Path) {
+    try {
+      $info = Get-Item -LiteralPath $Path
+      if ($info.Length -gt 0 -and $info.Length -lt 25MB) {
+        $zeros = New-Object byte[] ([Math]::Min([int]$info.Length, 1048576))
+        $stream = [System.IO.File]::OpenWrite($Path)
+        try { $stream.Write($zeros, 0, $zeros.Length) } finally { $stream.Close() }
+      }
+    } catch {}
+    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Ensure-SumatraPdf {
+  if (Test-Path -LiteralPath $SumatraPath) { return $true }
+  try {
+    Write-Host "Downloading SumatraPDF engine (~8 MB)..."
+    $zipPath = Join-Path $DataDir "sumatra.zip"
+    Invoke-WebRequest -Uri $SumatraDownloadUrl -OutFile $zipPath -UseBasicParsing
+    Expand-Archive -Path $zipPath -DestinationPath $DataDir -Force
+    $exe = Get-ChildItem -Path $DataDir -Filter "SumatraPDF*.exe" | Select-Object -First 1
+    if ($exe -and $exe.FullName -ne $SumatraPath) {
+      Move-Item -Path $exe.FullName -Destination $SumatraPath -Force
+    }
+    Remove-Item -Path $zipPath -Force -ErrorAction SilentlyContinue
+    return (Test-Path -LiteralPath $SumatraPath)
+  } catch {
+    Write-Warning "Could not auto-download SumatraPDF: $($_.Exception.Message)"
+    return $false
+  }
+}
+
+function Build-PrintSettings($Job) {
+  $settings = @()
+  if ($Job.pageRange -and $Job.pageRange -ne "all" -and $Job.pageRange -ne "সব") {
+    $ascii = $Job.pageRange -replace "০","0" -replace "১","1" -replace "২","2" -replace "৩","3" -replace "৪","4" -replace "৫","5" -replace "৬","6" -replace "৭","7" -replace "৮","8" -replace "৯","9"
+    $ascii = $ascii -replace "\s+",""
+    if ($ascii -match "^[0-9,\-]+$") { $settings += $ascii }
+  }
+  if ($Job.printSide -eq "duplex") { $settings += "duplexlong" } else { $settings += "simplex" }
+  if ($Job.colorMode -eq "color") { $settings += "color" } else { $settings += "monochrome" }
+  $paper = if ($Job.paperSize) { $Job.paperSize } else { "A4" }
+  $settings += "paper=$paper"
+  $settings += "fit"
+  $copies = [Math]::Max(1, [int]$Job.copies)
+  $settings += "${copies}x"
+  return ($settings -join ",")
+}
+
+function Load-Config {
+  if (Test-Path -LiteralPath $ConfigPath) {
+    return (Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json)
+  }
+  return $null
+}
+
+function Save-Config($Cfg) {
+  $Cfg | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $ConfigPath -Encoding UTF8
+}
+
+function Show-PairingDialog {
+  Add-Type -AssemblyName System.Windows.Forms
+  Add-Type -AssemblyName System.Drawing
+  $form = New-Object System.Windows.Forms.Form
+  $form.Text = "মুদ্রণ এজেন্ট — দোকানের সাথে যুক্ত করুন"
+  $form.Size = New-Object System.Drawing.Size(400, 220)
+  $form.StartPosition = "CenterScreen"
+  $form.FormBorderStyle = "FixedDialog"
+  $form.MaximizeBox = $false
+
+  $lbl = New-Object System.Windows.Forms.Label
+  $lbl.Text = "ডাউনলোড ফ্রি, তবে চালু করতে সক্রিয় সাবস্ক্রিপশন ও ৬ অক্ষরের পেয়ারিং কোড দিন:"
+  $lbl.Location = New-Object System.Drawing.Point(20, 18)
+  $lbl.Size = New-Object System.Drawing.Size(350, 38)
+  $form.Controls.Add($lbl)
+
+  $txt = New-Object System.Windows.Forms.TextBox
+  $txt.Location = New-Object System.Drawing.Point(20, 62)
+  $txt.Size = New-Object System.Drawing.Size(345, 34)
+  $txt.Font = New-Object System.Drawing.Font("Consolas", 16)
+  $txt.CharacterCasing = "Upper"
+  $form.Controls.Add($txt)
+
+  $btn = New-Object System.Windows.Forms.Button
+  $btn.Text = "যুক্ত করুন"
+  $btn.Location = New-Object System.Drawing.Point(245, 118)
+  $btn.Size = New-Object System.Drawing.Size(120, 36)
+  $btn.BackColor = [System.Drawing.Color]::FromArgb(26, 86, 219)
+  $btn.ForeColor = [System.Drawing.Color]::White
+  $btn.DialogResult = [System.Windows.Forms.DialogResult]::OK
+  $form.Controls.Add($btn)
+  $form.AcceptButton = $btn
+
+  if ($form.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    return $txt.Text.Trim().ToUpper()
+  }
+  return ""
+}
+
+function Pair-Computer([string]$Code) {
+  $printers = Get-MudronPrinters
+  $osCaption = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).Caption
+  if (-not $osCaption) { $osCaption = "Windows 10/11 64-bit" }
+
+  $body = @{
+    code = $Code
+    hostname = $env:COMPUTERNAME
+    osVersion = $osCaption
+    agentVersion = $AgentVersion
+    printers = $printers
+  } | ConvertTo-Json -Depth 6
+
+  try {
+    $res = Invoke-RestMethod -Uri "$ServerUrl/api/agent/pair" -Method Post -ContentType "application/json" -Body $body
+  } catch {
+    $statusCode = 0
+    if ($_.Exception.Response) {
+      $statusCode = [int]$_.Exception.Response.StatusCode
+    }
+    $msg = if ($statusCode -eq 402) {
+      "সক্রিয় সাবস্ক্রিপশন নেই! সফটওয়্যারটি ব্যবহার করতে প্রথমে ড্যাশবোর্ডের বিল ও পেমেন্ট পেজ থেকে সাবস্ক্রিপশন নিন।"
+    } else {
+      "পেয়ারিং ব্যর্থ হয়েছে। সঠিক ও মেয়াদযুক্ত ৬ অক্ষরের কোড দিন।"
+    }
+    if (-not $Headless) {
+      try {
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.MessageBox]::Show($msg, "মুদ্রণ এজেন্ট — লাইসেন্স যাচাই", "OK", "Warning") | Out-Null
+      } catch {}
+    }
+    Write-Warning $msg
+    exit 1
+  }
+  $cfg = @{
+    serverUrl = $ServerUrl
+    computerId = $res.computer.id
+    shopId = $res.computer.shopId
+    hostname = $res.computer.hostname
+    agentToken = $res.agentToken
+  }
+  Save-Config $cfg
+  Write-Host "Paired successfully as $($cfg.hostname) ($($cfg.computerId))"
+  return $cfg
+}
+
+$config = Load-Config
+if (-not $config -or -not $config.agentToken) {
+  if ([string]::IsNullOrWhiteSpace($PairingCode)) {
+    if ($Headless) {
+      $PairingCode = Read-Host "Enter 6-character pairing code from Mudron Dashboard"
+    } else {
+      $PairingCode = Show-PairingDialog
+    }
+  }
+  if ([string]::IsNullOrWhiteSpace($PairingCode)) {
+    Write-Host "Pairing cancelled."
+    exit 1
+  }
+  $config = Pair-Computer -Code $PairingCode
+}
+
+$hasSumatra = Ensure-SumatraPdf
+$script:LastPrintText = "কোনো প্রিন্ট এখনো হয়নি"
+$script:StatusColor = if ($hasSumatra) { "green" } else { "orange" }
+
+$tray = $null
+if (-not $Headless) {
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    $tray = New-Object System.Windows.Forms.NotifyIcon
+    $tray.Icon = [System.Drawing.SystemIcons]::Application
+    $tray.Text = "Mudron Agent — $($config.hostname)"
+    $tray.Visible = $true
+
+    $menu = New-Object System.Windows.Forms.ContextMenuStrip
+    $menu.Items.Add("দোকান: $($config.hostname)") | Out-Null
+    $menu.Items.Add("ইঞ্জিন: " + ($(if ($hasSumatra) { "SumatraPDF প্রস্তুত" } else { "SumatraPDF নেই" }))) | Out-Null
+    $menu.Items.Add("বন্ধ করুন", $null, { $tray.Visible = $false; [Environment]::Exit(0) }) | Out-Null
+    $tray.ContextMenuStrip = $menu
+  } catch {}
+}
+
+$headers = @{
+  "Authorization" = "Bearer $($config.agentToken)"
+  "X-Mudron-Agent-Token" = "$($config.agentToken)"
+}
+
+Write-Host "Mudron Agent v$AgentVersion running for $($config.hostname) -> $ServerUrl"
+$lastHeartbeat = [DateTime]::MinValue
+
+while ($true) {
+  try {
+    if (((Get-Date) - $lastHeartbeat).TotalSeconds -ge 20) {
+      $hbBody = @{
+        computerId = $config.computerId
+        agentVersion = $AgentVersion
+        printers = (Get-MudronPrinters)
+      } | ConvertTo-Json -Depth 6
+      Invoke-RestMethod -Uri "$ServerUrl/api/agent/heartbeat" -Method Post -Headers $headers -ContentType "application/json" -Body $hbBody | Out-Null
+      $lastHeartbeat = Get-Date
+    }
+
+    $resp = Invoke-RestMethod -Uri "$ServerUrl/api/agent/jobs?computerId=$($config.computerId)" -Method Get -Headers $headers
+    if ($tray) { $tray.Text = "Mudron Agent (অনলাইন) — $($config.hostname)" }
+
+    foreach ($job in $resp.jobs) {
+      $safeExt = [System.IO.Path]::GetExtension($job.fileName)
+      if ([string]::IsNullOrWhiteSpace($safeExt)) { $safeExt = ".pdf" }
+      $localPath = Join-Path $TempJobDir "token-$($job.tokenNumber)-$($job.id)$safeExt"
+
+      try {
+        Write-Host "Downloading Token #$($job.tokenNumber): $($job.fileName)"
+        Invoke-WebRequest -Uri "$ServerUrl/api/agent/jobs/$($job.id)/file" -Headers $headers -OutFile $localPath -UseBasicParsing
+
+        $settings = Build-PrintSettings $job
+        Write-Host "Printing -> $($job.printerName) [$settings]"
+
+        if ($hasSumatra -and (Test-Path -LiteralPath $SumatraPath)) {
+          $argList = @("-print-to", $job.printerName, "-print-settings", $settings, "-silent", $localPath)
+          $proc = Start-Process -FilePath $SumatraPath -ArgumentList $argList -Wait -PassThru -WindowStyle Hidden
+          if ($proc.ExitCode -ne 0) {
+            throw "SumatraPDF exited with code $($proc.ExitCode)"
+          }
+        } else {
+          # Fallback to Windows shell print verb if SumatraPDF is unavailable
+          Start-Process -FilePath $localPath -Verb PrintTo -ArgumentList "`"$($job.printerName)`"" -Wait -WindowStyle Hidden
+        }
+
+        $doneBody = @{ status = "completed"; computerId = $config.computerId } | ConvertTo-Json
+        Invoke-RestMethod -Uri "$ServerUrl/api/agent/jobs/$($job.id)/status" -Method Post -Headers $headers -ContentType "application/json" -Body $doneBody | Out-Null
+        $script:LastPrintText = "টোকেন #$($job.tokenNumber) — $($job.fileName)"
+        Write-Host "Completed Token #$($job.tokenNumber) — local file wiped."
+      } catch {
+        $errMsg = $_.Exception.Message
+        $failBody = @{ status = "failed"; errorMessage = $errMsg; computerId = $config.computerId } | ConvertTo-Json
+        Invoke-RestMethod -Uri "$ServerUrl/api/agent/jobs/$($job.id)/status" -Method Post -Headers $headers -ContentType "application/json" -Body $failBody | Out-Null
+        Write-Warning "Failed Token #$($job.tokenNumber): $errMsg"
+      } finally {
+        Secure-DeleteFile -Path $localPath
+      }
+    }
+  } catch {
+    $statusCode = 0
+    if ($_.Exception.Response) {
+      $statusCode = [int]$_.Exception.Response.StatusCode
+    }
+    if ($statusCode -eq 402) {
+      if ($tray) { $tray.Text = "Mudron Agent (লকড — সাবস্ক্রিপশন প্রয়োজন)" }
+      Write-Warning "Subscription required/expired. Printing paused until renewed in dashboard."
+      Start-Sleep -Seconds 15
+      continue
+    }
+    if ($tray) { $tray.Text = "Mudron Agent (অফলাইন) — পুনরায় চেষ্টা করছে..." }
+    Write-Warning "Sync error: $($_.Exception.Message)"
+  }
+
+  Start-Sleep -Seconds 3
+}
