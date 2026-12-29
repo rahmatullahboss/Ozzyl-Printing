@@ -301,6 +301,26 @@ export function evaluateSubscriptionAccess(
   };
 }
 
+export function addSubscriptionMonths(baseMs: number, months: number): string {
+  const safeBase = Number.isFinite(baseMs) ? baseMs : Date.now();
+  const baseDate = new Date(safeBase);
+  const year = baseDate.getUTCFullYear();
+  const monthIndex = baseDate.getUTCMonth();
+  const day = baseDate.getUTCDate();
+  const hours = baseDate.getUTCHours();
+  const minutes = baseDate.getUTCMinutes();
+  const seconds = baseDate.getUTCSeconds();
+  const ms = baseDate.getUTCMilliseconds();
+
+  const targetMonthTotal = monthIndex + Math.max(1, Math.floor(months));
+  const targetYear = year + Math.floor(targetMonthTotal / 12);
+  const targetMonth = targetMonthTotal % 12;
+  const maxDayInTargetMonth = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(day, maxDayInTargetMonth);
+
+  return new Date(Date.UTC(targetYear, targetMonth, clampedDay, hours, minutes, seconds, ms)).toISOString();
+}
+
 const ALLOWED_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   pending: ['printing', 'completed', 'cancelled', 'failed'],
   printing: ['completed', 'failed', 'cancelled'],

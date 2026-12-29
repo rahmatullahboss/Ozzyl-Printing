@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  Clock,
   CreditCard,
   ExternalLink,
   LayoutDashboard,
   ListOrdered,
+  Lock,
   LogOut,
   Menu,
   Monitor,
@@ -13,7 +15,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { formatBdt, toBnDigits } from '../shared/mudronCore.ts';
+import { evaluateSubscriptionAccess, formatBdt, toBnDigits } from '../shared/mudronCore.ts';
 import type {
   AgentActivityLog,
   AgentComputer,
@@ -70,36 +72,44 @@ export function ShopDashboard({
     referralBalance: number;
     subscriptionStatus: SubscriptionStatus;
     subscriptionActive: boolean;
+    trialEndsAt: string;
     subscriptionEndsAt: string;
     invoices: BillingInvoice[];
   } | null>(null);
+  const [billingError, setBillingError] = useState('');
   const [liveToast, setLiveToast] = useState<string | null>(null);
 
   const soundEnabledRef = useRef(shop.soundAlert);
   soundEnabledRef.current = shop.soundAlert;
 
   const refreshAll = useCallback(async () => {
-    const [shopRes, ordersRes, devicesRes, billingRes] = await Promise.all([
-      api.getShop({ shopId: shop.id }),
-      api.getOrders(shop.id, 'all'),
-      api.getDevices(shop.id),
-      api.getBilling(shop.id),
-    ]);
-    setShop(shopRes.shop);
-    setSummary(shopRes.summary);
-    setOrders(ordersRes.orders);
-    setComputers(devicesRes.computers);
-    setAgentLogs(devicesRes.agentLogs ?? []);
-    setActivePairingCode(devicesRes.activePairingCode);
-    setBilling({
-      licensedDevices: billingRes.licensedDevices,
-      activePrinters: billingRes.activePrinters,
-      referralBalance: billingRes.referralBalance,
-      subscriptionStatus: billingRes.subscriptionStatus,
-      subscriptionActive: billingRes.subscriptionActive,
-      subscriptionEndsAt: billingRes.subscriptionEndsAt,
-      invoices: billingRes.invoices,
-    });
+    try {
+      const [shopRes, ordersRes, devicesRes, billingRes] = await Promise.all([
+        api.getShop({ shopId: shop.id }),
+        api.getOrders(shop.id, 'all'),
+        api.getDevices(shop.id),
+        api.getBilling(shop.id),
+      ]);
+      setShop(shopRes.shop);
+      setSummary(shopRes.summary);
+      setOrders(ordersRes.orders);
+      setComputers(devicesRes.computers);
+      setAgentLogs(devicesRes.agentLogs ?? []);
+      setActivePairingCode(devicesRes.activePairingCode);
+      setBilling({
+        licensedDevices: billingRes.licensedDevices,
+        activePrinters: billingRes.activePrinters,
+        referralBalance: billingRes.referralBalance,
+        subscriptionStatus: billingRes.subscriptionStatus,
+        subscriptionActive: billingRes.subscriptionActive,
+        trialEndsAt: billingRes.trialEndsAt,
+        subscriptionEndsAt: billingRes.subscriptionEndsAt,
+        invoices: billingRes.invoices,
+      });
+      setBillingError('');
+    } catch (err) {
+      setBillingError(err instanceof Error ? err.message : 'তথ্য লোড করা যায়নি।');
+    }
   }, [shop.id]);
 
   useEffect(() => {
@@ -194,6 +204,17 @@ export function ShopDashboard({
 
   const pendingCount = summary?.pendingCount ?? orders.filter((o) => o.status === 'pending').length;
   const activeTabLabel = NAV_ITEMS.find((n) => n.id === tab)?.label ?? 'ড্যাশবোর্ড';
+  const fallbackAccess = evaluateSubscriptionAccess(shop);
+  const effectiveSubActive = billing?.subscriptionActive ?? summary?.subscriptionActive ?? fallbackAccess.active;
+  const effectiveSubStatus = billing?.subscriptionStatus ?? summary?.subscriptionStatus ?? fallbackAccess.status;
+  const effectiveDaysLeft = summary?.daysLeftInPlan ?? fallbackAccess.daysRemaining;
+  const hasPaidInvoices = Boolean(billing && billing.invoices.some((i) => i.status === 'paid'));
+  const isTrialPeriod = Boolean(
+    effectiveSubActive &&
+      billing &&
+      !hasPaidInvoices &&
+      new Date(billing.trialEndsAt).getTime() > Date.now(),
+  );
 
   return (
     <div className="min-h-screen bg-[#f4f5f2] flex">
@@ -322,6 +343,74 @@ export function ShopDashboard({
         <main className="flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto">
           {tab === 'overview' && (
             <div className="space-y-6">
+              {/* Trial / Renewal / Expired Banner */}
+              {!effectiveSubActive ? (
+                <div className="bg-[#fef2f2] border-2 border-[#dc2626] rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <Lock className="w-5 h-5 text-[#dc2626] shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-[15px] font-bold text-[#991b1b]">
+                        {effectiveSubStatus === 'expired'
+                          ? 'আপনার ট্রায়াল বা সাবস্ক্রিপশনের মেয়াদ শেষ হয়ে গেছে'
+                          : 'সক্রিয় সাবস্ক্রিপশন নেই — অর্ডার ও এজেন্ট লক করা হয়েছে'}
+                      </div>
+                      <p className="text-[13px] text-[#7f1d1d] m-0 mt-0.5">
+                        পুনরায় কাস্টমার অর্ডার ও Windows অটো-প্রিন্টিং চালু করতে এখনই প্ল্যান সক্রিয় করুন।
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTab('billing')}
+                    className="px-4 py-2.5 text-[14px] font-semibold text-white bg-[#dc2626] hover:bg-[#b91c1c] rounded-md cursor-pointer whitespace-nowrap"
+                  >
+                    প্ল্যান সক্রিয় করুন
+                  </button>
+                </div>
+              ) : isTrialPeriod ? (
+                <div className="bg-[#eff6ff] border border-[#1a56db]/35 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <Clock className="w-5 h-5 text-[#1a56db] shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-[14px] font-bold text-[#1e3a8a]">
+                        ফ্রি ট্রায়াল চলছে — আর {toBnDigits(effectiveDaysLeft)} দিন বাকি
+                      </div>
+                      <p className="text-[13px] text-[#1e40af]/80 m-0 mt-0.5">
+                        ট্রায়াল চলাকালীন পেমেন্ট করলে বাকি ট্রায়াল দিন নষ্ট হবে না — নতুন মেয়াদ তার পরেই যোগ হবে।
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTab('billing')}
+                    className="px-4 py-2 text-[13px] font-semibold text-white bg-[#1a56db] hover:bg-[#1342ab] rounded-md cursor-pointer whitespace-nowrap"
+                  >
+                    প্ল্যান দেখুন ও সক্রিয় করুন
+                  </button>
+                </div>
+              ) : effectiveDaysLeft <= 5 ? (
+                <div className="bg-[#fffbeb] border border-[#d97706]/45 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <Clock className="w-5 h-5 text-[#d97706] shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-[14px] font-bold text-[#92400e]">
+                        সাবস্ক্রিপশন শীঘ্রই শেষ হচ্ছে — আর {toBnDigits(effectiveDaysLeft)} দিন বাকি
+                      </div>
+                      <p className="text-[13px] text-[#92400e]/85 m-0 mt-0.5">
+                        প্রিন্টিং সেবা চালু রাখতে মেয়াদ শেষ হওয়ার আগেই নবায়ন করুন।
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTab('billing')}
+                    className="px-4 py-2 text-[13px] font-semibold text-white bg-[#d97706] hover:bg-[#b45309] rounded-md cursor-pointer whitespace-nowrap"
+                  >
+                    এখনই নবায়ন করুন
+                  </button>
+                </div>
+              ) : null}
+
               {/* Primary KPI Strip */}
               <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white border border-[#111318]/12 rounded-xl p-5">
@@ -426,8 +515,8 @@ export function ShopDashboard({
               computers={computers}
               agentLogs={agentLogs}
               licensedDevices={billing?.licensedDevices ?? shop.licensedDevices}
-              subscriptionActive={billing?.subscriptionActive ?? summary?.subscriptionActive ?? shop.subscriptionStatus === 'active'}
-              subscriptionStatus={billing?.subscriptionStatus ?? summary?.subscriptionStatus ?? shop.subscriptionStatus}
+              subscriptionActive={effectiveSubActive}
+              subscriptionStatus={effectiveSubStatus}
               activePairingCode={activePairingCode}
               onRefresh={refreshAll}
               onOpenBilling={() => setTab('billing')}
@@ -441,19 +530,38 @@ export function ShopDashboard({
             />
           )}
 
-          {tab === 'billing' && billing && (
-            <BillingTab
-              shopId={shop.id}
-              licensedDevices={billing.licensedDevices}
-              activePrinters={billing.activePrinters}
-              referralBalance={billing.referralBalance}
-              subscriptionActive={billing.subscriptionActive}
-              subscriptionStatus={billing.subscriptionStatus}
-              subscriptionEndsAt={billing.subscriptionEndsAt}
-              invoices={billing.invoices}
-              onRefresh={refreshAll}
-            />
-          )}
+          {tab === 'billing' &&
+            (billing ? (
+              <BillingTab
+                shopId={shop.id}
+                isDemoShop={shop.slug === 'demo-print'}
+                licensedDevices={billing.licensedDevices}
+                activePrinters={billing.activePrinters}
+                referralBalance={billing.referralBalance}
+                subscriptionActive={billing.subscriptionActive}
+                subscriptionStatus={billing.subscriptionStatus}
+                trialEndsAt={billing.trialEndsAt}
+                subscriptionEndsAt={billing.subscriptionEndsAt}
+                invoices={billing.invoices}
+                onRefresh={refreshAll}
+              />
+            ) : billingError ? (
+              <div className="bg-[#fef2f2] border border-[#dc2626]/35 rounded-xl p-6 space-y-3">
+                <div className="text-[15px] font-bold text-[#991b1b]">বিল ও সাবস্ক্রিপশন তথ্য লোড করা যায়নি</div>
+                <p className="text-[13px] text-[#7f1d1d] m-0">{billingError}</p>
+                <button
+                  type="button"
+                  onClick={() => refreshAll()}
+                  className="px-4 py-2 text-[13px] font-semibold text-white bg-[#dc2626] hover:bg-[#b91c1c] rounded-md cursor-pointer"
+                >
+                  আবার চেষ্টা করুন
+                </button>
+              </div>
+            ) : (
+              <div className="bg-white border border-[#111318]/12 rounded-xl p-8 text-center text-[14px] text-[#111318]/60">
+                বিল ও সাবস্ক্রিপশন তথ্য লোড হচ্ছে...
+              </div>
+            ))}
 
           {tab === 'settings' && (
             <SettingsTab shop={shop} onSave={handleUpdateShop} />

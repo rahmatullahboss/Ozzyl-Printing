@@ -64,6 +64,7 @@ export function CustomerPortal({
     bkashMerchantNumber: string;
   } | null>(null);
   const [queueCount, setQueueCount] = useState(0);
+  const [acceptingOrders, setAcceptingOrders] = useState(true);
 
   // Form state
   const [fileName, setFileName] = useState('');
@@ -98,7 +99,9 @@ export function CustomerPortal({
         setShop(res.shop);
         setQueueCount(res.activeQueueCount);
         setPaymentMethod(res.shop.bkashEnabled ? 'bkash' : 'cash');
-        if (res.acceptingOrders === false) {
+        const isOpen = res.acceptingOrders !== false;
+        setAcceptingOrders(isOpen);
+        if (!isOpen) {
           setFormError('এই দোকানের প্রিন্ট সার্ভিসটি সাময়িকভাবে বন্ধ আছে (সাবস্ক্রিপশন নবায়ন প্রয়োজন)।');
         }
       })
@@ -393,6 +396,7 @@ export function CustomerPortal({
               </div>
             )}
 
+            <fieldset disabled={!acceptingOrders} className={`space-y-5 border-0 p-0 m-0 ${!acceptingOrders ? 'opacity-60 pointer-events-none' : ''}`}>
             {/* Step 1: Upload File */}
             <section className="bg-white border border-[#111318]/15 rounded-2xl p-5 sm:p-6 space-y-4">
               <h2 className="text-[17px] font-bold text-[#111318] m-0">১. ফাইল নির্বাচন করুন (PDF বা ছবি)</h2>
@@ -666,12 +670,13 @@ export function CustomerPortal({
               </div>
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || !acceptingOrders}
                 className="px-7 py-3.5 text-[16px] font-bold text-[#0f1f1b] bg-[#6ee7b7] hover:bg-[#34d399] disabled:opacity-60 rounded-lg cursor-pointer transition-colors whitespace-nowrap"
               >
-                {submitting ? 'পাঠানো হচ্ছে...' : 'প্রিন্ট অর্ডার নিশ্চিত করুন'}
+                {!acceptingOrders ? 'সার্ভিস সাময়িকভাবে বন্ধ' : submitting ? 'পাঠানো হচ্ছে...' : 'প্রিন্ট অর্ডার নিশ্চিত করুন'}
               </button>
             </div>
+            </fieldset>
           </form>
         )}
       </main>

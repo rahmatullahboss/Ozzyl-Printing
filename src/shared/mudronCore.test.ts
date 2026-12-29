@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addSubscriptionMonths,
   calculateOrderPrice,
   calculateSubscriptionBill,
   canTransitionOrderStatus,
@@ -204,5 +205,20 @@ test('evaluateSubscriptionAccess blocks inactive and expired shops and allows ac
   );
   assert.equal(expiredByDate.active, false);
   assert.equal(expiredByDate.status, 'expired');
+});
+
+test('addSubscriptionMonths adds calendar months and clamps month-end dates', () => {
+  assert.equal(
+    addSubscriptionMonths(Date.parse('2026-12-29T10:00:00.000Z'), 12),
+    '2027-12-29T10:00:00.000Z',
+  );
+  assert.equal(
+    addSubscriptionMonths(Date.parse('2027-01-31T08:30:00.000Z'), 1),
+    '2027-02-28T08:30:00.000Z',
+  );
+  assert.equal(
+    addSubscriptionMonths(Date.parse('2028-01-31T08:30:00.000Z'), 1),
+    '2028-02-29T08:30:00.000Z',
+  );
 });
 

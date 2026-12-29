@@ -3,6 +3,7 @@
 
 import {
   MONTHLY_RATE_PER_DEVICE,
+  addSubscriptionMonths,
   calculateOrderPrice,
   calculateSubscriptionBill,
   countPdfPagesFromBuffer,
@@ -1494,6 +1495,21 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
     const months: 1 | 3 | 6 | 12 =
       body.months === 3 || body.months === 6 || body.months === 12 ? body.months : 1;
     const deviceCount = Math.max(1, Math.min(200, Math.floor(Number(body.deviceCount) || shop.licensedDevices)));
+    const activePrtRow = await env.DB.prepare(
+      'SELECT COUNT(*) AS cnt FROM printers WHERE shop_id = ? AND enabled = 1',
+    )
+      .bind(shopId)
+      .first<{ cnt: number }>();
+    const activePrinters = Number(activePrtRow?.cnt ?? 0);
+    if (deviceCount < activePrinters) {
+      return json(
+        {
+          error: `বর্তমানে ${activePrinters}টি প্রিন্টার চালু আছে। কম ডিভাইস নিয়ে নবায়ন করতে আগে ডিভাইস ট্যাব থেকে অতিরিক্ত প্রিন্টার বন্ধ করুন।`,
+        },
+        400,
+      );
+    }
+
     const bill = calculateSubscriptionBill({
       deviceCount,
       months,
@@ -1507,7 +1523,7 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
     const createdAt = new Date().toISOString();
     const newReferral = Math.max(0, shop.referralBalance - bill.referralCreditUsed);
     const currentEnd = Math.max(Date.now(), new Date(shop.subscriptionEndsAt).getTime());
-    const newEnd = new Date(currentEnd + months * 30 * 86_400_000).toISOString();
+    const newEnd = addSubscriptionMonths(currentEnd, months);
 
     await env.DB.batch([
       env.DB.prepare(
@@ -1566,6 +1582,11 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
     const shopId = expiryMatch[1];
     const auth = await requireShopAuth(req, env, shopId);
     if ('response' in auth) return auth.response;
+    const shopRow = await getShopRowById(env.DB, shopId);
+    if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
+    if (shopRow.slug !== 'demo-print') {
+      return json({ error: 'এই লক পরীক্ষার সুবিধাটি শুধুমাত্র ডেমো দোকানের জন্য চালু আছে।' }, 403);
+    }
     const yesterday = new Date(Date.now() - 86_400_000).toISOString();
     await env.DB.prepare('UPDATE shops SET subscription_status = ?, subscription_ends_at = ? WHERE id = ?')
       .bind('expired', yesterday, shopId)

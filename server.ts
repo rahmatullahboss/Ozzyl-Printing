@@ -5,6 +5,7 @@ import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import {
   MONTHLY_RATE_PER_DEVICE,
+  addSubscriptionMonths,
   calculateOrderPrice,
   calculateSubscriptionBill,
   canTransitionOrderStatus,
@@ -1405,6 +1406,15 @@ app.post('/api/shop/:shopId/billing/pay', (req, res) => {
   const months: 1 | 3 | 6 | 12 =
     body.months === 3 || body.months === 6 || body.months === 12 ? body.months : 1;
   const deviceCount = Math.max(1, Math.min(200, Math.floor(Number(body.deviceCount) || shop.licensedDevices)));
+  const activePrinters = db.computers
+    .filter((c) => c.shopId === shop.id)
+    .reduce((sum, c) => sum + c.printers.filter((p) => p.enabled).length, 0);
+  if (deviceCount < activePrinters) {
+    res.status(400).json({
+      error: `বর্তমানে ${activePrinters}টি প্রিন্টার চালু আছে। কম ডিভাইস নিয়ে নবায়ন করতে আগে ডিভাইস ট্যাব থেকে অতিরিক্ত প্রিন্টার বন্ধ করুন।`,
+    });
+    return;
+  }
 
   const bill = calculateSubscriptionBill({
     deviceCount,
@@ -1433,7 +1443,7 @@ app.post('/api/shop/:shopId/billing/pay', (req, res) => {
   shop.licensedDevices = deviceCount;
   shop.referralBalance = Math.max(0, shop.referralBalance - bill.referralCreditUsed);
   const currentEnd = Math.max(Date.now(), new Date(shop.subscriptionEndsAt).getTime());
-  shop.subscriptionEndsAt = new Date(currentEnd + months * 30 * 86_400_000).toISOString();
+  shop.subscriptionEndsAt = addSubscriptionMonths(currentEnd, months);
 
   db.invoices.unshift(invoice);
   appendAgentLog(db, {
@@ -1453,6 +1463,10 @@ app.post('/api/shop/:shopId/billing/simulate-expiry', (req, res) => {
   const shop = db.shops.find((s) => s.id === req.params.shopId);
   if (!shop) {
     res.status(404).json({ error: 'দোকান পাওয়া যায়নি।' });
+    return;
+  }
+  if (shop.slug !== 'demo-print') {
+    res.status(403).json({ error: 'এই লক পরীক্ষার সুবিধাটি শুধুমাত্র ডেমো দোকানের জন্য চালু আছে।' });
     return;
   }
   shop.subscriptionStatus = 'expired';
