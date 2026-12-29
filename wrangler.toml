@@ -13,19 +13,24 @@ run_worker_first = ["/api/*"]
 [triggers]
 crons = ["0 * * * *"]
 
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
 [vars]
 GITHUB_RELEASE_TAG = "agent-latest"
-# Set your GitHub repository ("username/repo-name") after syncing to GitHub:
-# GITHUB_REPO = "your-username/ozzyl-printing"
+GITHUB_REPO = "rahmatullahboss/Ozzyl-Printing"
 # Optional canonical URL for generated agent scripts:
 # APP_URL = "https://ozzyl-printing.your-subdomain.workers.dev"
 
 # Primary Database: Cloudflare D1 (SQLite)
-# 1. Run: npx wrangler d1 create ozzyl-printing-db
+# 1. Run: npx wrangler d1 create print
 # 2. Paste the returned database_id below.
 [[d1_databases]]
 binding = "DB"
-database_name = "ozzyl-printing-db"
+database_name = "print"
 database_id = "283e407d-f613-4329-824b-6659cd097aee"
 migrations_dir = "migrations"
 
@@ -34,9 +39,9 @@ migrations_dir = "migrations"
 # and are deleted immediately after print completion or hourly expiry.
 # 1. Run: npx wrangler r2 bucket create ozzyl-print-files
 # 2. Uncomment the block below:
-# [[r2_buckets]]
-# binding = "PRINT_FILES"
-# bucket_name = "ozzyl-print-files"
+[[r2_buckets]]
+binding = "PRINT_FILES"
+bucket_name = "ozzyl-print-files"
 
 # Optional Secrets (NEVER commit real secrets in this file — use `wrangler secret put`):
 # npx wrangler secret put BKASH_APP_KEY
