@@ -12,8 +12,12 @@ interface LoginModalProps {
 
 export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) {
   const [mode, setMode] = useState<'login' | 'setup'>('login');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [shopName, setShopName] = useState('');
   const [ownerName, setOwnerName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [loading, setLoading] = useState(false);
@@ -34,6 +38,23 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
     }
   };
 
+  const handleCredentialLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const res = await api.login({
+        email: loginEmail.trim(),
+        password: loginPassword,
+      });
+      onAuthenticated(res.shop, res.summary);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleCreateShop = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -43,6 +64,8 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
         createNewShop: true,
         shopName,
         name: ownerName,
+        email: email.trim() || undefined,
+        password: password || undefined,
         phone,
         address,
       });
@@ -61,7 +84,7 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
       aria-modal="true"
       aria-labelledby="login-dialog-title"
     >
-      <div className="relative w-full max-w-md bg-white border border-[#0f1f1b]/15 rounded-2xl p-7 shadow-xl">
+      <div className="relative w-full max-w-md max-h-[92vh] overflow-y-auto bg-white border border-[#0f1f1b]/15 rounded-2xl p-7 shadow-xl">
         <button
           type="button"
           onClick={onClose}
@@ -71,20 +94,20 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
           <X className="w-5 h-5" />
         </button>
 
-        <div className="mb-6">
+        <div className="mb-5">
           <OzzylLogo size="sm" />
         </div>
 
-        <h2 id="login-dialog-title" className="text-[22px] font-bold text-[#111318] m-0">
+        <h2 id="login-dialog-title" className="text-[22px] font-bold text-[#0f1f1b] m-0">
           {mode === 'login' ? 'দোকান মালিক লগইন' : 'নতুন দোকান সেটআপ করুন'}
         </h2>
-        <p className="text-[14px] text-[#111318]/65 mt-1 mb-5">
+        <p className="text-[14px] text-[#4b5b56] mt-1 mb-5">
           {mode === 'login'
-            ? 'এক ক্লিকে ডেমো দোকানে ঢুকুন অথবা আপনার নিজের নতুন দোকান তৈরি করুন।'
+            ? 'ইমেইল/মোবাইল ও পাসওয়ার্ড দিয়ে লগইন করুন অথবা এক ক্লিকে ডেমো দেখুন।'
             : 'প্রথম ১৪ দিন সম্পূর্ণ ফ্রি — কোনো কার্ড বা অগ্রিম পেমেন্ট লাগবে না।'}
         </p>
 
-        <div className="grid grid-cols-2 gap-1 p-1 bg-[#f3f4f6] rounded-lg mb-5">
+        <div className="grid grid-cols-2 gap-1 p-1 bg-[#f0f4f2] rounded-lg mb-5">
           <button
             type="button"
             onClick={() => {
@@ -92,10 +115,10 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
               setError('');
             }}
             className={`py-2 text-[14px] font-semibold rounded-md cursor-pointer transition-colors ${
-              mode === 'login' ? 'bg-white text-[#111318] shadow-sm' : 'text-[#111318]/65'
+              mode === 'login' ? 'bg-white text-[#0f1f1b] shadow-sm' : 'text-[#4b5b56]'
             }`}
           >
-            ডেমো লগইন
+            লগইন
           </button>
           <button
             type="button"
@@ -104,7 +127,7 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
               setError('');
             }}
             className={`py-2 text-[14px] font-semibold rounded-md cursor-pointer transition-colors ${
-              mode === 'setup' ? 'bg-white text-[#111318] shadow-sm' : 'text-[#111318]/65'
+              mode === 'setup' ? 'bg-white text-[#0f1f1b] shadow-sm' : 'text-[#4b5b56]'
             }`}
           >
             নতুন দোকান
@@ -119,24 +142,69 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
 
         {mode === 'login' ? (
           <div className="space-y-4">
-            <div className="p-4 rounded-xl bg-[#fafaf8] border border-[#111318]/12 text-[14px] space-y-1">
-              <div className="font-bold text-[#111318]">নিউ প্রিন্ট কর্নার (ডেমো)</div>
-              <div className="text-[#111318]/65">দোকান ১৪, নীলক্ষেত বই মার্কেট, ঢাকা</div>
-              <div className="text-[#111318]/65 font-mono text-[12px]">Canon iR 2520 · Epson L3250</div>
+            <form onSubmit={handleCredentialLogin} className="space-y-3">
+              <div>
+                <label htmlFor="login-email" className="block text-[13px] font-semibold text-[#0f1f1b] mb-1">
+                  ইমেইল বা মোবাইল নম্বর
+                </label>
+                <input
+                  id="login-email"
+                  type="text"
+                  required
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  placeholder="shop@example.com বা 017XXXXXXXX"
+                  className="w-full px-3.5 py-2.5 text-[14px] border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
+                />
+              </div>
+              <div>
+                <label htmlFor="login-password" className="block text-[13px] font-semibold text-[#0f1f1b] mb-1">
+                  পাসওয়ার্ড
+                </label>
+                <input
+                  id="login-password"
+                  type="password"
+                  required
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder="••••••"
+                  className="w-full px-3.5 py-2.5 text-[14px] border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 px-4 text-[15px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] disabled:opacity-60 rounded-lg cursor-pointer transition-colors"
+              >
+                {loading ? 'যাচাই হচ্ছে...' : 'লগইন করুন'}
+              </button>
+            </form>
+
+            <div className="relative py-1 flex items-center">
+              <div className="flex-1 border-t border-[#0f1f1b]/12" />
+              <span className="px-3 text-[12px] text-[#4b5b56]">অথবা</span>
+              <div className="flex-1 border-t border-[#0f1f1b]/12" />
             </div>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={handleDemoLogin}
-              className="w-full py-3 px-4 text-[15px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] disabled:opacity-60 rounded-lg cursor-pointer transition-colors"
-            >
-              {loading ? 'লগইন হচ্ছে...' : 'ড্যাশবোর্ডে প্রবেশ করুন'}
-            </button>
+
+            <div className="p-3.5 rounded-xl bg-[#f6f8f7] border border-[#0f1f1b]/12 text-[13px] flex items-center justify-between gap-3">
+              <div>
+                <div className="font-bold text-[#0f1f1b]">নিউ প্রিন্ট কর্নার (ডেমো)</div>
+                <div className="text-[#4b5b56]">এক ক্লিকে ড্যাশবোর্ড ঘুরে দেখুন</div>
+              </div>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleDemoLogin}
+                className="shrink-0 px-3.5 py-2 text-[13px] font-semibold text-[#0f1f1b] bg-[#6ee7b7] hover:bg-[#34d399] disabled:opacity-60 rounded-md cursor-pointer transition-colors"
+              >
+                ডেমো ঢুকুন
+              </button>
+            </div>
           </div>
         ) : (
-          <form onSubmit={handleCreateShop} className="space-y-3.5">
+          <form onSubmit={handleCreateShop} className="space-y-3">
             <div>
-              <label htmlFor="setup-shop-name" className="block text-[13px] font-semibold text-[#111318] mb-1">
+              <label htmlFor="setup-shop-name" className="block text-[13px] font-semibold text-[#0f1f1b] mb-1">
                 দোকানের নাম
               </label>
               <input
@@ -146,11 +214,11 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
                 value={shopName}
                 onChange={(e) => setShopName(e.target.value)}
                 placeholder="যেমন: মদিনা প্রিন্ট অ্যান্ড ফটোকপি"
-                className="w-full px-3.5 py-2.5 text-[14px] border border-[#111318]/20 rounded-md focus:outline-none focus:border-[#1a56db]"
+                className="w-full px-3.5 py-2 text-[14px] border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
               />
             </div>
             <div>
-              <label htmlFor="setup-owner-name" className="block text-[13px] font-semibold text-[#111318] mb-1">
+              <label htmlFor="setup-owner-name" className="block text-[13px] font-semibold text-[#0f1f1b] mb-1">
                 মালিকের নাম
               </label>
               <input
@@ -159,25 +227,55 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
                 value={ownerName}
                 onChange={(e) => setOwnerName(e.target.value)}
                 placeholder="যেমন: কামরুল হাসান"
-                className="w-full px-3.5 py-2.5 text-[14px] border border-[#111318]/20 rounded-md focus:outline-none focus:border-[#1a56db]"
+                className="w-full px-3.5 py-2 text-[14px] border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
               />
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="setup-phone" className="block text-[13px] font-semibold text-[#0f1f1b] mb-1">
+                  মোবাইল নম্বর
+                </label>
+                <input
+                  id="setup-phone"
+                  type="tel"
+                  required
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="017XXXXXXXX"
+                  className="w-full px-3.5 py-2 text-[14px] font-mono border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
+                />
+              </div>
+              <div>
+                <label htmlFor="setup-email" className="block text-[13px] font-semibold text-[#0f1f1b] mb-1">
+                  ইমেইল (লগইনের জন্য)
+                </label>
+                <input
+                  id="setup-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="owner@shop.com"
+                  className="w-full px-3.5 py-2 text-[14px] border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
+                />
+              </div>
+            </div>
             <div>
-              <label htmlFor="setup-phone" className="block text-[13px] font-semibold text-[#111318] mb-1">
-                মোবাইল নম্বর
+              <label htmlFor="setup-password" className="block text-[13px] font-semibold text-[#0f1f1b] mb-1">
+                পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)
               </label>
               <input
-                id="setup-phone"
-                type="tel"
+                id="setup-password"
+                type="password"
                 required
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="017XXXXXXXX"
-                className="w-full px-3.5 py-2.5 text-[14px] font-mono border border-[#111318]/20 rounded-md focus:outline-none focus:border-[#1a56db]"
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="নিরাপদ পাসওয়ার্ড লিখুন"
+                className="w-full px-3.5 py-2 text-[14px] border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
               />
             </div>
             <div>
-              <label htmlFor="setup-address" className="block text-[13px] font-semibold text-[#111318] mb-1">
+              <label htmlFor="setup-address" className="block text-[13px] font-semibold text-[#0f1f1b] mb-1">
                 দোকানের ঠিকানা
               </label>
               <input
@@ -187,13 +285,13 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="যেমন: মিরপুর ১০ গোল চত্বর, ঢাকা"
-                className="w-full px-3.5 py-2.5 text-[14px] border border-[#111318]/20 rounded-md focus:outline-none focus:border-[#1a56db]"
+                className="w-full px-3.5 py-2 text-[14px] border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
               />
             </div>
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 px-4 text-[15px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] disabled:opacity-60 rounded-lg cursor-pointer transition-colors mt-1"
+              className="w-full py-2.5 px-4 text-[15px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] disabled:opacity-60 rounded-lg cursor-pointer transition-colors mt-1"
             >
               {loading ? 'তৈরি হচ্ছে...' : '১৪ দিন ফ্রি ট্রায়াল শুরু করুন'}
             </button>

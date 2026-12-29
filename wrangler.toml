@@ -1,0 +1,45 @@
+name = "ozzyl-printing"
+main = "worker/index.ts"
+compatibility_date = "2026-01-15"
+
+# Serve the built React SPA (dist/) and bundled agent templates (dist/agent/)
+# directly from Cloudflare Workers Static Assets — zero Node.js server required.
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+# Hourly Cron Trigger: automatically purges expired customer PDFs, old sessions, and used pairing codes.
+[triggers]
+crons = ["0 * * * *"]
+
+[vars]
+GITHUB_RELEASE_TAG = "agent-latest"
+# Set your GitHub repository ("username/repo-name") after syncing to GitHub:
+# GITHUB_REPO = "your-username/ozzyl-printing"
+# Optional canonical URL for generated agent scripts:
+# APP_URL = "https://ozzyl-printing.your-subdomain.workers.dev"
+
+# Primary Database: Cloudflare D1 (SQLite)
+# 1. Run: npx wrangler d1 create ozzyl-printing-db
+# 2. Paste the returned database_id below.
+[[d1_databases]]
+binding = "DB"
+database_name = "ozzyl-printing-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+# Optional Object Storage: Cloudflare R2 for larger PDFs (> 7 MB)
+# If you leave this commented out, files safely use the D1 ephemeral_files table automatically
+# and are deleted immediately after print completion or hourly expiry.
+# 1. Run: npx wrangler r2 bucket create ozzyl-print-files
+# 2. Uncomment the block below:
+# [[r2_buckets]]
+# binding = "PRINT_FILES"
+# bucket_name = "ozzyl-print-files"
+
+# Optional Secrets (NEVER commit real secrets in this file — use `wrangler secret put`):
+# npx wrangler secret put BKASH_APP_KEY
+# npx wrangler secret put BKASH_APP_SECRET
+# npx wrangler secret put BKASH_USERNAME
+# npx wrangler secret put BKASH_PASSWORD

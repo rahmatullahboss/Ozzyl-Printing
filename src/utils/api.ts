@@ -8,10 +8,28 @@ import type {
   Shop,
 } from '../shared/types.ts';
 
+// Session token lives strictly in JS memory (never localStorage/sessionStorage)
+let inMemorySessionToken: string | null = null;
+
+export function setSessionToken(token: string | null): void {
+  inMemorySessionToken = token;
+}
+
+export function clearSessionToken(): void {
+  inMemorySessionToken = null;
+}
+
 async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options?.headers as Record<string, string> | undefined) ?? {}),
+  };
+  if (inMemorySessionToken && !headers.Authorization) {
+    headers.Authorization = `Bearer ${inMemorySessionToken}`;
+  }
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options?.headers ?? {}) },
     ...options,
+    headers,
   });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
@@ -21,18 +39,38 @@ async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  login: (payload: {
+  login: async (payload: {
     email?: string;
+    password?: string;
     name?: string;
     createNewShop?: boolean;
     shopName?: string;
     phone?: string;
     address?: string;
     slug?: string;
-  }) => requestJson<{ shop: Shop; summary: DashboardSummary }>('/api/auth/login', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  }),
+  }) => {
+    const res = await requestJson<{ shop: Shop; summary: DashboardSummary; sessionToken?: string }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+    if (res.sessionToken) {
+      setSessionToken(res.sessionToken);
+    }
+    return res;
+  },
+
+  logout: async () => {
+    try {
+      await requestJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Ignore network errors during sign-out
+    } finally {
+      clearSessionToken();
+    }
+  },
 
   getShop: (params?: { slug?: string; shopId?: string }) => {
     const qs = new URLSearchParams();
@@ -49,6 +87,7 @@ export const api = {
         'id' | 'slug' | 'name' | 'address' | 'phone' | 'pricing' | 'cashEnabled' | 'bkashEnabled' | 'bkashMerchantNumber'
       >;
       capabilities: { supportsColor: boolean; supportsA3: boolean; supportsDuplex: boolean };
+      acceptingOrders?: boolean;
       activeQueueCount: number;
     }>(`/api/shops/${encodeURIComponent(slug)}`),
 

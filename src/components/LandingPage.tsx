@@ -616,7 +616,7 @@ export function LandingPage({
                     <span className="px-3 font-bold tabular-nums">{toBnDigits(machineCount)}</span>
                     <button
                       type="button"
-                      onClick={() => setMachineCount((c) => Math.min(12, c + 1))}
+                      onClick={() => setMachineCount((c) => Math.min(200, c + 1))}
                       className="p-1.5 hover:bg-[#ecf7f3] cursor-pointer"
                       aria-label="মেশিন বাড়ান"
                     >

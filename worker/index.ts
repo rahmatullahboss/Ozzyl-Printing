@@ -1,0 +1,1578 @@
+// Ozzyl Printing — Native Cloudflare Workers Backend (Zero Node.js dependencies)
+// Supports: Cloudflare D1 (SQLite), optional R2 (PDF storage), Static Assets (dist/), Cron Cleanup
+
+import {
+  MONTHLY_RATE_PER_DEVICE,
+  calculateOrderPrice,
+  calculateSubscriptionBill,
+  countPdfPagesFromBuffer,
+  evaluateSubscriptionAccess,
+  generatePairingCode,
+  getQueueAheadCount,
+  isPairingCodeExpired,
+  parsePageRange,
+  selectOptimalPrinter,
+  slugifyShopName,
+  validateBdPhone,
+} from '../src/shared/mudronCore.ts';
+import {
+  formatSumatraCommandPreview,
+  normalizeDiscoveredPrinters,
+} from '../src/shared/printEngine.ts';
+import type { WindowsPrinterRaw } from '../src/shared/printEngine.ts';
+import type {
+  AgentComputer,
+  ColorMode,
+  PaperSize,
+  PaymentMethod,
+  PrintOrder,
+  PrintSide,
+  Shop,
+} from '../src/shared/types.ts';
+import {
+  base64ToBytes,
+  bytesToLatin1,
+  hashPassword,
+  randomHexToken,
+  sha256Hex,
+  timingSafeEqualStr,
+  verifyPassword,
+} from './crypto.ts';
+import {
+  appendAgentLogD1,
+  buildSummaryD1,
+  getActivePairingCode,
+  getComputerByIdOrToken,
+  getComputersForShop,
+  getOrderRowById,
+  getOrdersForShop,
+  getShopRowById,
+  getShopRowByIdentifier,
+  getShopRowBySlug,
+  mapInvoiceRow,
+  mapLogRow,
+  mapOrderRow,
+  mapShopRow,
+  purgeExpiredDataEdge,
+  readEphemeralFileEdge,
+  storeEphemeralFileEdge,
+  wipeEphemeralFileEdge,
+} from './db.ts';
+import type { ExecutionContext, ScheduledEvent, WorkerEnv } from './types.ts';
+import { buildZipArchiveWeb } from './zip.ts';
+
+const SESSION_TTL_MS = 7 * 86_400_000;
+
+function json(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...(extraHeaders ?? {}),
+    },
+  });
+}
+
+async function readJson<T = Record<string, unknown>>(req: Request): Promise<T> {
+  try {
+    return (await req.json()) as T;
+  } catch {
+    return {} as T;
+  }
+}
+
+function getRequestOrigin(req: Request, env: WorkerEnv): string {
+  const configured = env.APP_URL?.trim();
+  if (configured && /^https?:\/\//i.test(configured) && !configured.includes('MY_APP_URL')) {
+    return configured.replace(/\/$/, '');
+  }
+  const url = new URL(req.url);
+  return url.origin;
+}
+
+function extractBearerToken(req: Request): string {
+  const auth = req.headers.get('authorization') || '';
+  if (auth.toLowerCase().startsWith('bearer ')) {
+    return auth.slice(7).trim();
+  }
+  return '';
+}
+
+function extractAgentToken(req: Request): string {
+  const bearer = extractBearerToken(req);
+  if (bearer) return bearer;
+  return (req.headers.get('x-ozzyl-agent-token') || req.headers.get('x-mudron-agent-token') || '').trim();
+}
+
+async function createSession(env: WorkerEnv, shopId: string): Promise<string> {
+  const rawToken = `ozs_${randomHexToken(24)}`;
+  const tokenHash = await sha256Hex(rawToken);
+  const now = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+  await env.DB.prepare(
+    'INSERT INTO sessions (token_hash, shop_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+  )
+    .bind(tokenHash, shopId, expiresAt, now)
+    .run();
+  return rawToken;
+}
+
+async function getSessionShopId(req: Request, env: WorkerEnv): Promise<string | null> {
+  const token = extractBearerToken(req);
+  if (!token) return null;
+  const tokenHash = await sha256Hex(token);
+  const row = await env.DB.prepare(
+    'SELECT shop_id, expires_at FROM sessions WHERE token_hash = ? LIMIT 1',
+  )
+    .bind(tokenHash)
+    .first<{ shop_id: string; expires_at: string }>();
+  if (!row) return null;
+  if (new Date(row.expires_at).getTime() <= Date.now()) {
+    await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
+    return null;
+  }
+  return row.shop_id;
+}
+
+async function requireShopAuth(
+  req: Request,
+  env: WorkerEnv,
+  targetShopId: string,
+): Promise<{ shopId: string } | { response: Response }> {
+  const sessionShopId = await getSessionShopId(req, env);
+  if (!sessionShopId) {
+    return { response: json({ error: 'অনুগ্রহ করে আগে ড্যাশবোর্ডে লগইন করুন।' }, 401) };
+  }
+  if (sessionShopId !== targetShopId) {
+    return { response: json({ error: 'এই দোকানের তথ্যে প্রবেশের অনুমতি নেই।' }, 403) };
+  }
+  return { shopId: sessionShopId };
+}
+
+async function authenticateAgent(
+  req: Request,
+  env: WorkerEnv,
+  explicitComputerId?: string,
+): Promise<{ computer: AgentComputer } | { response: Response }> {
+  const token = extractAgentToken(req);
+  const found = await getComputerByIdOrToken(env.DB, {
+    computerId: explicitComputerId || undefined,
+    rawToken: explicitComputerId ? undefined : token || undefined,
+  });
+
+  if (!found) {
+    return { response: json({ error: 'ডিভাইসটি পাওয়া যায়নি।' }, 404) };
+  }
+
+  if (!found.computer.isDemo) {
+    if (!token || !found.row.agent_token_hash) {
+      return { response: json({ error: 'অননুমোদিত এজেন্ট রিকোয়েস্ট (টোকেন প্রয়োজন)।' }, 401) };
+    }
+    const providedHash = await sha256Hex(token);
+    if (!timingSafeEqualStr(providedHash, found.row.agent_token_hash)) {
+      return { response: json({ error: 'এজেন্ট টোকেনটি সঠিক নয়।' }, 401) };
+    }
+  }
+
+  return { computer: found.computer };
+}
+
+function buildOrderPrintCommand(order: PrintOrder): string {
+  return formatSumatraCommandPreview({
+    printerName: order.assignedPrinterName || 'Default Printer',
+    filePath: `%TEMP%\\OzzylPrintJobs\\${order.id}.pdf`,
+    copies: order.copies,
+    paperSize: order.paperSize,
+    printSide: order.printSide,
+    colorMode: order.colorMode,
+    pageRange: order.pageRange,
+  });
+}
+
+async function dispatchOrderPrint(env: WorkerEnv, orderId: string): Promise<boolean> {
+  const orderRow = await getOrderRowById(env.DB, orderId);
+  if (!orderRow) return false;
+  const order = mapOrderRow(orderRow);
+  if (order.status !== 'pending' && order.status !== 'failed') return false;
+
+  const shopRow = await getShopRowById(env.DB, order.shopId);
+  if (!shopRow) return false;
+  const access = evaluateSubscriptionAccess(mapShopRow(shopRow));
+  if (!access.active) return false;
+
+  const computers = await getComputersForShop(env.DB, order.shopId);
+  const orders = await getOrdersForShop(env.DB, order.shopId);
+  const route = selectOptimalPrinter(
+    { colorMode: order.colorMode, paperSize: order.paperSize, printSide: order.printSide },
+    computers,
+    orders,
+  );
+  if (!route) return false;
+
+  const comp = computers.find((c) => c.id === route.computerId);
+  const now = new Date().toISOString();
+  order.assignedComputerId = route.computerId;
+  order.assignedPrinterId = route.printerId;
+  order.assignedPrinterName = route.printerName;
+  const printCmd = buildOrderPrintCommand(order);
+
+  await env.DB.batch([
+    env.DB.prepare(
+      'UPDATE orders SET status = ?, assigned_computer_id = ?, assigned_printer_id = ?, assigned_printer_name = ?, print_command = ?, printed_at = ?, error_message = NULL WHERE id = ?',
+    ).bind('printing', route.computerId, route.printerId, route.printerName, printCmd, now, order.id),
+    env.DB.prepare('UPDATE printers SET status = ? WHERE id = ?').bind('busy', route.printerId),
+  ]);
+
+  await appendAgentLogD1(env.DB, {
+    shopId: order.shopId,
+    computerId: route.computerId,
+    hostname: comp?.hostname ?? 'AGENT-PC',
+    level: 'info',
+    message: `টোকেন #${order.tokenNumber} (${order.fileName}) প্রিন্ট কিউতে পাঠানো হয়েছে → ${route.printerName}।`,
+  });
+
+  return true;
+}
+
+async function fetchAgentAssetText(req: Request, env: WorkerEnv, fileName: string): Promise<string | null> {
+  if (!env.ASSETS) return null;
+  const origin = new URL(req.url).origin;
+  const res = await env.ASSETS.fetch(new Request(`${origin}/agent/${fileName}`));
+  if (!res.ok) return null;
+  const raw = await res.text();
+  return raw.replaceAll('__SERVER_URL__', getRequestOrigin(req, env));
+}
+
+async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Response> {
+  const path = url.pathname;
+  const method = req.method.toUpperCase();
+
+  // === Health / Runtime Status ===
+  if (method === 'GET' && path === '/api/health') {
+    let dbOk = false;
+    try {
+      await env.DB.prepare('SELECT 1 AS ok').first();
+      dbOk = true;
+    } catch {
+      dbOk = false;
+    }
+    return json({
+      ok: dbOk,
+      runtime: 'cloudflare-workers',
+      database: 'd1',
+      fileStorage: env.PRINT_FILES ? 'r2' : 'd1-fallback',
+      bkashConfigured: Boolean(env.BKASH_APP_KEY && env.BKASH_APP_SECRET),
+    }, dbOk ? 200 : 503);
+  }
+
+  // === Lightweight SSE stream endpoint (stateless Workers compatibility) ===
+  const streamMatch = path.match(/^\/api\/shop\/([^/]+)\/stream$/);
+  if (method === 'GET' && streamMatch) {
+    const encoder = new TextEncoder();
+    const payload = `event: connected\ndata: ${JSON.stringify({ mode: 'polling-fallback', shopId: streamMatch[1] })}\n\n`;
+    return new Response(encoder.encode(payload), {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+      },
+    });
+  }
+
+  // === Auth: Login / Register / Logout / Me ===
+  if (method === 'POST' && path === '/api/auth/login') {
+    const body = await readJson<{
+      email?: string;
+      password?: string;
+      name?: string;
+      createNewShop?: boolean;
+      shopName?: string;
+      phone?: string;
+      address?: string;
+      slug?: string;
+    }>(req);
+
+    // 1. Create a new shop account (real D1 multi-tenant registration with PBKDF2 password hash)
+    if (body.createNewShop) {
+      const shopName = body.shopName?.trim() ?? '';
+      const phone = body.phone?.trim() ?? '';
+      const address = body.address?.trim() ?? '';
+      const password = body.password?.trim() ?? '';
+      if (!shopName || !phone || !address) {
+        return json({ error: 'দোকানের নাম, মোবাইল নম্বর ও ঠিকানা আবশ্যক।' }, 400);
+      }
+      if (!validateBdPhone(phone)) {
+        return json({ error: 'সঠিক বাংলাদেশি মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)।' }, 400);
+      }
+      if (password && password.length < 6) {
+        return json({ error: 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' }, 400);
+      }
+
+      let slug = body.slug?.trim() ? slugifyShopName(body.slug.trim()) : slugifyShopName(shopName);
+      const existingSlug = await getShopRowBySlug(env.DB, slug);
+      if (existingSlug) {
+        slug = `${slug}-${Math.floor(10 + Math.random() * 89)}`;
+      }
+      const ownerEmail = (body.email?.trim().toLowerCase() || `${slug}@ozzylprinting.local`);
+      const existingEmail = await env.DB.prepare('SELECT id FROM shops WHERE lower(owner_email) = ? LIMIT 1')
+        .bind(ownerEmail)
+        .first();
+      if (existingEmail) {
+        return json({ error: 'এই ইমেইল দিয়ে ইতিমধ্যে একটি দোকান নিবন্ধিত আছে।' }, 409);
+      }
+
+      let passwordHash: string | null = null;
+      let passwordSalt: string | null = null;
+      if (password) {
+        const hashed = await hashPassword(password);
+        passwordHash = hashed.hash;
+        passwordSalt = hashed.salt;
+      }
+
+      const id = `shop-${crypto.randomUUID().slice(0, 8)}`;
+      const now = new Date().toISOString();
+      const trialEnd = new Date(Date.now() + 14 * 86_400_000).toISOString();
+      const pricingJson = JSON.stringify({
+        bwA4Single: 3,
+        bwA4Duplex: 5,
+        colorA4Single: 10,
+        colorA4Duplex: 18,
+        legalMultiplier: 1.5,
+        a3Multiplier: 2,
+      });
+
+      await env.DB.prepare(
+        `INSERT INTO shops (
+          id, slug, name, owner_name, owner_email, phone, address,
+          password_hash, password_salt, auto_print, sound_alert,
+          cash_enabled, bkash_enabled, bkash_merchant_number, bkash_app_key_configured,
+          pricing_json, subscription_status, trial_ends_at, subscription_ends_at,
+          referral_balance, licensed_devices, next_token_number, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, 1, 0, '', 0, ?, 'active', ?, ?, 0, 1, 1, ?)`,
+      )
+        .bind(
+          id,
+          slug,
+          shopName,
+          body.name?.trim() || 'দোকান মালিক',
+          ownerEmail,
+          phone,
+          address,
+          passwordHash,
+          passwordSalt,
+          pricingJson,
+          trialEnd,
+          trialEnd,
+          now,
+        )
+        .run();
+
+      const sessionToken = await createSession(env, id);
+      const createdRow = await getShopRowById(env.DB, id);
+      return json(
+        {
+          shop: mapShopRow(createdRow!),
+          summary: await buildSummaryD1(env.DB, id),
+          sessionToken,
+        },
+        201,
+      );
+    }
+
+    // 2. Credential login (email/phone + password) for registered shops
+    const identifier = body.email?.trim() || body.phone?.trim() || '';
+    if (identifier && body.password) {
+      const shopRow = await getShopRowByIdentifier(env.DB, identifier);
+      if (!shopRow) {
+        return json({ error: 'এই ইমেইল বা মোবাইল নম্বরে কোনো দোকান পাওয়া যায়নি।' }, 401);
+      }
+      if (!shopRow.password_hash || !shopRow.password_salt) {
+        return json({ error: 'এই অ্যাকাউন্টে পাসওয়ার্ড সেট করা নেই। ডেমো লগইন ব্যবহার করুন।' }, 401);
+      }
+      const ok = await verifyPassword(body.password, shopRow.password_hash, shopRow.password_salt);
+      if (!ok) {
+        return json({ error: 'ইমেইল/মোবাইল অথবা পাসওয়ার্ড সঠিক নয়।' }, 401);
+      }
+      const sessionToken = await createSession(env, shopRow.id);
+      return json({
+        shop: mapShopRow(shopRow),
+        summary: await buildSummaryD1(env.DB, shopRow.id),
+        sessionToken,
+      });
+    }
+
+    // 3. One-click demo shop sign-in
+    const demoRow = await getShopRowBySlug(env.DB, 'demo-print');
+    if (!demoRow) {
+      return json({ error: 'ডেমো দোকানটি এখনো সিড করা হয়নি। D1 সিড মাইগ্রেশন চালান।' }, 404);
+    }
+    const sessionToken = await createSession(env, demoRow.id);
+    return json({
+      shop: mapShopRow(demoRow),
+      summary: await buildSummaryD1(env.DB, demoRow.id),
+      sessionToken,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/auth/logout') {
+    const token = extractBearerToken(req);
+    if (token) {
+      const hash = await sha256Hex(token);
+      await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(hash).run();
+    }
+    return json({ ok: true });
+  }
+
+  if (method === 'GET' && path === '/api/auth/me') {
+    const shopId = await getSessionShopId(req, env);
+    if (!shopId) return json({ authenticated: false }, 401);
+    const shopRow = await getShopRowById(env.DB, shopId);
+    if (!shopRow) return json({ authenticated: false }, 401);
+    return json({
+      authenticated: true,
+      shop: mapShopRow(shopRow),
+      summary: await buildSummaryD1(env.DB, shopId),
+    });
+  }
+
+  // === Public Customer Portal Endpoints ===
+  const publicShopMatch = path.match(/^\/api\/shops\/([^/]+)$/);
+  if (method === 'GET' && publicShopMatch) {
+    const slug = decodeURIComponent(publicShopMatch[1]);
+    const shopRow = await getShopRowBySlug(env.DB, slug);
+    if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
+    const shop = mapShopRow(shopRow);
+    const [computers, orders] = await Promise.all([
+      getComputersForShop(env.DB, shop.id),
+      getOrdersForShop(env.DB, shop.id),
+    ]);
+    const activeOrders = orders.filter((o) => o.status === 'pending' || o.status === 'printing');
+    return json({
+      shop: {
+        id: shop.id,
+        slug: shop.slug,
+        name: shop.name,
+        address: shop.address,
+        phone: shop.phone,
+        pricing: shop.pricing,
+        cashEnabled: shop.cashEnabled,
+        bkashEnabled: shop.bkashEnabled,
+        bkashMerchantNumber: shop.bkashMerchantNumber,
+      },
+      capabilities: {
+        supportsColor: computers.some((c) => c.online && c.printers.some((p) => p.enabled && p.supportsColor)),
+        supportsA3: computers.some((c) => c.online && c.printers.some((p) => p.enabled && p.paperSizes.includes('A3'))),
+        supportsDuplex: computers.some((c) => c.online && c.printers.some((p) => p.enabled && p.supportsDuplex)),
+      },
+      acceptingOrders: evaluateSubscriptionAccess(shop).active,
+      activeQueueCount: activeOrders.length,
+    });
+  }
+
+  const orderGetMatch = path.match(/^\/api\/orders\/([^/]+)$/);
+  if (method === 'GET' && orderGetMatch) {
+    const orderRow = await getOrderRowById(env.DB, decodeURIComponent(orderGetMatch[1]));
+    if (!orderRow) return json({ error: 'অর্ডার পাওয়া যায়নি।' }, 404);
+    const order = mapOrderRow(orderRow);
+    const [shopRow, shopOrders] = await Promise.all([
+      getShopRowById(env.DB, order.shopId),
+      getOrdersForShop(env.DB, order.shopId),
+    ]);
+    return json({
+      order,
+      shopName: shopRow?.name ?? 'ওজিল প্রিন্টিং দোকান',
+      shopPhone: shopRow?.phone ?? '',
+      shopAddress: shopRow?.address ?? '',
+      queueAhead: getQueueAheadCount(order, shopOrders),
+    });
+  }
+
+  const createOrderMatch = path.match(/^\/api\/shops\/([^/]+)\/orders$/);
+  if (method === 'POST' && createOrderMatch) {
+    const slug = decodeURIComponent(createOrderMatch[1]);
+    const shopRow = await getShopRowBySlug(env.DB, slug);
+    if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
+    const shop = mapShopRow(shopRow);
+
+    const subAccess = evaluateSubscriptionAccess(shop);
+    if (!subAccess.active) {
+      return json(
+        {
+          error: 'এই দোকানটির সাবস্ক্রিপশন বর্তমানে বন্ধ বা মেয়াদোত্তীর্ণ। অনুগ্রহ করে দোকানদারের সাথে যোগাযোগ করুন।',
+          code: 'SUBSCRIPTION_REQUIRED',
+        },
+        402,
+      );
+    }
+
+    const body = await readJson<{
+      customerName?: string;
+      customerPhone?: string;
+      fileName?: string;
+      fileSizeBytes?: number;
+      fileMimeType?: string;
+      fileDataUrl?: string;
+      totalPdfPages?: number;
+      pageRange?: string;
+      copies?: number;
+      colorMode?: ColorMode;
+      paperSize?: PaperSize;
+      printSide?: PrintSide;
+      paymentMethod?: PaymentMethod;
+      bkashTrxId?: string;
+    }>(req);
+
+    const customerName = body.customerName?.trim() ?? '';
+    const customerPhone = body.customerPhone?.trim() ?? '';
+    const fileName = body.fileName?.trim() ?? '';
+    if (!fileName) return json({ error: 'অনুগ্রহ করে একটি PDF বা ছবি ফাইল নির্বাচন করুন।' }, 400);
+    if (!customerName || customerName.length < 2) return json({ error: 'আপনার নাম লিখুন।' }, 400);
+    if (!validateBdPhone(customerPhone)) {
+      return json({ error: 'সঠিক মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)।' }, 400);
+    }
+
+    const paymentMethod: PaymentMethod = body.paymentMethod === 'bkash' ? 'bkash' : 'cash';
+    if (paymentMethod === 'bkash' && !shop.bkashEnabled) {
+      return json({ error: 'এই দোকানে বর্তমানে বিকাশ পেমেন্ট বন্ধ আছে।' }, 400);
+    }
+    if (paymentMethod === 'cash' && !shop.cashEnabled) {
+      return json({ error: 'এই দোকানে বর্তমানে ক্যাশ পেমেন্ট বন্ধ আছে।' }, 400);
+    }
+
+    let detectedPages = Math.max(1, Math.min(500, Math.floor(Number(body.totalPdfPages) || 1)));
+    if (body.fileDataUrl && (body.fileMimeType === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf'))) {
+      try {
+        const rawBytes = base64ToBytes(body.fileDataUrl);
+        const scanned = countPdfPagesFromBuffer(bytesToLatin1(rawBytes));
+        if (scanned > 1) detectedPages = scanned;
+      } catch {
+        // Keep provided page count
+      }
+    }
+
+    const rangeCheck = parsePageRange(body.pageRange ?? 'all', detectedPages);
+    if (!rangeCheck.valid) return json({ error: rangeCheck.error ?? 'অবৈধ পৃষ্ঠা রেঞ্জ।' }, 400);
+
+    const colorMode: ColorMode = body.colorMode === 'color' ? 'color' : 'bw';
+    const paperSize: PaperSize = body.paperSize === 'A3' || body.paperSize === 'Legal' ? body.paperSize : 'A4';
+    const printSide: PrintSide = body.printSide === 'duplex' ? 'duplex' : 'single';
+    const copies = Math.max(1, Math.min(100, Math.floor(Number(body.copies) || 1)));
+
+    const priceResult = calculateOrderPrice({
+      selectedPagesCount: rangeCheck.pages.length,
+      copies,
+      colorMode,
+      paperSize,
+      printSide,
+      pricing: shop.pricing,
+    });
+
+    const [shopComputers, shopOrders] = await Promise.all([
+      getComputersForShop(env.DB, shop.id),
+      getOrdersForShop(env.DB, shop.id),
+    ]);
+    const route = selectOptimalPrinter({ colorMode, paperSize, printSide }, shopComputers, shopOrders);
+
+    // Atomic token number increment in D1
+    const updatedShop = await env.DB.prepare(
+      'UPDATE shops SET next_token_number = next_token_number + 1 WHERE id = ? RETURNING next_token_number',
+    )
+      .bind(shop.id)
+      .first<{ next_token_number: number }>();
+    const tokenNumber = (updatedShop?.next_token_number ?? shop.nextTokenNumber + 1) - 1;
+
+    const orderId = `ord-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 86_400_000).toISOString();
+    const mimeType = body.fileMimeType || 'application/pdf';
+    let fileSizeBytes = Math.max(1, Math.floor(Number(body.fileSizeBytes) || 128_000));
+    let fileSha256: string | null = null;
+    let fileAvailable = 0;
+    let storageBackend: 'r2' | 'd1' | null = null;
+
+    if (body.fileDataUrl) {
+      try {
+        const stored = await storeEphemeralFileEdge(env, orderId, body.fileDataUrl, mimeType, fileName, expiresAt);
+        if (stored) {
+          fileSha256 = stored.sha256;
+          fileAvailable = 1;
+          storageBackend = stored.backend;
+          fileSizeBytes = stored.sizeBytes;
+        }
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'ফাইল সংরক্ষণ করা যায়নি।' }, 413);
+      }
+    }
+
+    const tempOrder: PrintOrder = {
+      id: orderId,
+      shopId: shop.id,
+      tokenNumber,
+      customerName,
+      customerPhone,
+      fileName,
+      fileSizeBytes,
+      fileMimeType: mimeType,
+      fileSha256: fileSha256 ?? undefined,
+      fileAvailable: Boolean(fileAvailable),
+      totalPdfPages: detectedPages,
+      pageRange: body.pageRange?.trim() || 'সব',
+      selectedPagesCount: rangeCheck.pages.length,
+      copies,
+      colorMode,
+      paperSize,
+      printSide,
+      totalSheets: priceResult.totalSheets,
+      unitPrice: priceResult.unitPrice,
+      totalPrice: priceResult.totalPrice,
+      paymentMethod,
+      paymentStatus: paymentMethod === 'bkash' ? 'paid' : 'unpaid',
+      bkashTrxId:
+        paymentMethod === 'bkash'
+          ? body.bkashTrxId?.trim() || `BK${randomHexToken(4).toUpperCase()}`
+          : undefined,
+      status: 'pending',
+      assignedComputerId: route?.computerId,
+      assignedPrinterId: route?.printerId,
+      assignedPrinterName: route?.printerName,
+      fileDeleted: false,
+      createdAt: now,
+      expiresAt,
+    };
+    tempOrder.printCommand = buildOrderPrintCommand(tempOrder);
+
+    await env.DB.prepare(
+      `INSERT INTO orders (
+        id, shop_id, token_number, customer_name, customer_phone,
+        file_name, file_size_bytes, file_mime_type, file_sha256, file_available, storage_backend,
+        total_pdf_pages, page_range, selected_pages_count, copies,
+        color_mode, paper_size, print_side, total_sheets, unit_price, total_price,
+        payment_method, payment_status, bkash_trx_id, status,
+        assigned_computer_id, assigned_printer_id, assigned_printer_name, print_command,
+        file_deleted, created_at, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+    )
+      .bind(
+        tempOrder.id,
+        tempOrder.shopId,
+        tempOrder.tokenNumber,
+        tempOrder.customerName,
+        tempOrder.customerPhone,
+        tempOrder.fileName,
+        tempOrder.fileSizeBytes,
+        tempOrder.fileMimeType,
+        fileSha256,
+        fileAvailable,
+        storageBackend,
+        tempOrder.totalPdfPages,
+        tempOrder.pageRange,
+        tempOrder.selectedPagesCount,
+        tempOrder.copies,
+        tempOrder.colorMode,
+        tempOrder.paperSize,
+        tempOrder.printSide,
+        tempOrder.totalSheets,
+        tempOrder.unitPrice,
+        tempOrder.totalPrice,
+        tempOrder.paymentMethod,
+        tempOrder.paymentStatus,
+        tempOrder.bkashTrxId ?? null,
+        tempOrder.status,
+        tempOrder.assignedComputerId ?? null,
+        tempOrder.assignedPrinterId ?? null,
+        tempOrder.assignedPrinterName ?? null,
+        tempOrder.printCommand ?? null,
+        tempOrder.createdAt,
+        tempOrder.expiresAt,
+      )
+      .run();
+
+    await appendAgentLogD1(env.DB, {
+      shopId: shop.id,
+      computerId: route?.computerId,
+      hostname: shopComputers.find((c) => c.id === route?.computerId)?.hostname || 'SYSTEM',
+      level: 'info',
+      message: `নতুন অর্ডার #${tokenNumber} (${fileName})${fileSha256 ? ' · SHA-256 সংরক্ষিত' : ''} কিউতে যুক্ত হয়েছে।`,
+    });
+
+    if (shop.autoPrint) {
+      await dispatchOrderPrint(env, tempOrder.id);
+    }
+
+    const latestOrders = await getOrdersForShop(env.DB, shop.id);
+    const savedRow = await getOrderRowById(env.DB, tempOrder.id);
+    const finalOrder = savedRow ? mapOrderRow(savedRow) : tempOrder;
+    return json(
+      {
+        order: finalOrder,
+        queueAhead: getQueueAheadCount(finalOrder, latestOrders),
+        routeReason: route?.reason ?? null,
+      },
+      201,
+    );
+  }
+
+  // === Protected Shop Dashboard Endpoints (requires Bearer session matching shopId) ===
+  if (method === 'GET' && path === '/api/shop') {
+    const requestedShopId = url.searchParams.get('shopId') || undefined;
+    const requestedSlug = url.searchParams.get('slug') || undefined;
+    const sessionShopId = await getSessionShopId(req, env);
+    let shopRow = null;
+    if (requestedShopId) {
+      const auth = await requireShopAuth(req, env, requestedShopId);
+      if ('response' in auth) return auth.response;
+      shopRow = await getShopRowById(env.DB, requestedShopId);
+    } else if (sessionShopId) {
+      shopRow = await getShopRowById(env.DB, sessionShopId);
+    } else if (requestedSlug === 'demo-print') {
+      shopRow = await getShopRowBySlug(env.DB, 'demo-print');
+    } else {
+      return json({ error: 'অনুগ্রহ করে আগে লগইন করুন।' }, 401);
+    }
+    if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
+    return json({ shop: mapShopRow(shopRow), summary: await buildSummaryD1(env.DB, shopRow.id) });
+  }
+
+  const settingsMatch = path.match(/^\/api\/shop\/([^/]+)\/settings$/);
+  if (method === 'PATCH' && settingsMatch) {
+    const shopId = settingsMatch[1];
+    const auth = await requireShopAuth(req, env, shopId);
+    if ('response' in auth) return auth.response;
+
+    const shopRow = await getShopRowById(env.DB, shopId);
+    if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
+    const shop = mapShopRow(shopRow);
+    const body = await readJson<Partial<Shop>>(req);
+
+    const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : shop.name;
+    const address = typeof body.address === 'string' && body.address.trim() ? body.address.trim() : shop.address;
+    const phone = typeof body.phone === 'string' && body.phone.trim() ? body.phone.trim() : shop.phone;
+    const autoPrint = typeof body.autoPrint === 'boolean' ? body.autoPrint : shop.autoPrint;
+    const soundAlert = typeof body.soundAlert === 'boolean' ? body.soundAlert : shop.soundAlert;
+    const cashEnabled = typeof body.cashEnabled === 'boolean' ? body.cashEnabled : shop.cashEnabled;
+    const bkashEnabled = typeof body.bkashEnabled === 'boolean' ? body.bkashEnabled : shop.bkashEnabled;
+    const bkashMerchantNumber =
+      typeof body.bkashMerchantNumber === 'string' ? body.bkashMerchantNumber.trim() : shop.bkashMerchantNumber;
+    const bkashConfigured = bkashMerchantNumber.length >= 11;
+    const pricing = body.pricing
+      ? {
+          bwA4Single: Math.max(0.5, Number(body.pricing.bwA4Single) || shop.pricing.bwA4Single),
+          bwA4Duplex: Math.max(1, Number(body.pricing.bwA4Duplex) || shop.pricing.bwA4Duplex),
+          colorA4Single: Math.max(1, Number(body.pricing.colorA4Single) || shop.pricing.colorA4Single),
+          colorA4Duplex: Math.max(2, Number(body.pricing.colorA4Duplex) || shop.pricing.colorA4Duplex),
+          legalMultiplier: Math.max(1, Number(body.pricing.legalMultiplier) || shop.pricing.legalMultiplier),
+          a3Multiplier: Math.max(1, Number(body.pricing.a3Multiplier) || shop.pricing.a3Multiplier),
+        }
+      : shop.pricing;
+
+    await env.DB.prepare(
+      `UPDATE shops SET
+        name = ?, address = ?, phone = ?, auto_print = ?, sound_alert = ?,
+        cash_enabled = ?, bkash_enabled = ?, bkash_merchant_number = ?,
+        bkash_app_key_configured = ?, pricing_json = ?
+       WHERE id = ?`,
+    )
+      .bind(
+        name,
+        address,
+        phone,
+        autoPrint ? 1 : 0,
+        soundAlert ? 1 : 0,
+        cashEnabled ? 1 : 0,
+        bkashEnabled ? 1 : 0,
+        bkashMerchantNumber,
+        bkashConfigured ? 1 : 0,
+        JSON.stringify(pricing),
+        shopId,
+      )
+      .run();
+
+    const updated = await getShopRowById(env.DB, shopId);
+    return json({ shop: mapShopRow(updated!), summary: await buildSummaryD1(env.DB, shopId) });
+  }
+
+  const ordersListMatch = path.match(/^\/api\/shop\/([^/]+)\/orders$/);
+  if (method === 'GET' && ordersListMatch) {
+    const shopId = ordersListMatch[1];
+    const auth = await requireShopAuth(req, env, shopId);
+    if ('response' in auth) return auth.response;
+    const statusFilter = url.searchParams.get('status') || undefined;
+    const [orders, summary] = await Promise.all([
+      getOrdersForShop(env.DB, shopId, statusFilter),
+      buildSummaryD1(env.DB, shopId),
+    ]);
+    return json({ orders, summary });
+  }
+
+  if (method === 'POST' && path === '/api/orders/print-batch') {
+    const sessionShopId = await getSessionShopId(req, env);
+    if (!sessionShopId) return json({ error: 'অনুগ্রহ করে আগে ড্যাশবোর্ডে লগইন করুন।' }, 401);
+
+    const { orderIds } = await readJson<{ orderIds?: string[] }>(req);
+    if (!Array.isArray(orderIds) || orderIds.length === 0) {
+      return json({ error: 'কমপক্ষে একটি অর্ডার নির্বাচন করুন।' }, 400);
+    }
+
+    const shopRow = await getShopRowById(env.DB, sessionShopId);
+    if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
+    const access = evaluateSubscriptionAccess(mapShopRow(shopRow));
+    if (!access.active) {
+      return json({ error: access.reason, code: 'SUBSCRIPTION_REQUIRED' }, 402);
+    }
+
+    const startedIds: string[] = [];
+    for (const id of orderIds) {
+      const row = await getOrderRowById(env.DB, id);
+      if (row && row.shop_id === sessionShopId && (row.status === 'pending' || row.status === 'failed')) {
+        const ok = await dispatchOrderPrint(env, row.id);
+        if (ok) startedIds.push(row.id);
+      }
+    }
+    return json({ startedCount: startedIds.length, startedIds });
+  }
+
+  const orderActionMatch = path.match(/^\/api\/orders\/([^/]+)\/(mark-paid|retry|fail|cancel)$/);
+  if (method === 'POST' && orderActionMatch) {
+    const orderId = orderActionMatch[1];
+    const action = orderActionMatch[2];
+    const orderRow = await getOrderRowById(env.DB, orderId);
+    if (!orderRow) return json({ error: 'অর্ডার পাওয়া যায়নি।' }, 404);
+    const auth = await requireShopAuth(req, env, orderRow.shop_id);
+    if ('response' in auth) return auth.response;
+
+    if (action === 'mark-paid') {
+      await env.DB.prepare('UPDATE orders SET payment_status = ? WHERE id = ?').bind('paid', orderId).run();
+    } else if (action === 'retry') {
+      const shopRow = await getShopRowById(env.DB, orderRow.shop_id);
+      const access = shopRow ? evaluateSubscriptionAccess(mapShopRow(shopRow)) : { active: false, reason: 'অ্যাক্সেস নেই।' };
+      if (!access.active) return json({ error: access.reason, code: 'SUBSCRIPTION_REQUIRED' }, 402);
+      await dispatchOrderPrint(env, orderId);
+      return json({ ok: true });
+    } else if (action === 'fail') {
+      await env.DB.prepare('UPDATE orders SET status = ?, error_message = ? WHERE id = ?')
+        .bind('failed', 'কাগজ আটকে গেছে বা প্রিন্টার সাড়া দেয়নি।', orderId)
+        .run();
+    } else if (action === 'cancel') {
+      await wipeEphemeralFileEdge(env, orderId);
+      await env.DB.prepare(
+        'UPDATE orders SET status = ?, file_available = 0, file_deleted = 1, file_deleted_at = ?, storage_backend = NULL WHERE id = ?',
+      )
+        .bind('cancelled', new Date().toISOString(), orderId)
+        .run();
+    }
+
+    const updated = await getOrderRowById(env.DB, orderId);
+    return json({ order: mapOrderRow(updated!), summary: await buildSummaryD1(env.DB, orderRow.shop_id) });
+  }
+
+  // === Devices & Pairing ===
+  const devicesMatch = path.match(/^\/api\/shop\/([^/]+)\/devices$/);
+  if (method === 'GET' && devicesMatch) {
+    const shopId = devicesMatch[1];
+    const auth = await requireShopAuth(req, env, shopId);
+    if ('response' in auth) return auth.response;
+
+    const [shopRow, computers, activePairingCode, logsRes, summary] = await Promise.all([
+      getShopRowById(env.DB, shopId),
+      getComputersForShop(env.DB, shopId),
+      getActivePairingCode(env.DB, shopId),
+      env.DB.prepare('SELECT * FROM agent_logs WHERE shop_id = ? ORDER BY created_at DESC LIMIT 25')
+        .bind(shopId)
+        .all<Parameters<typeof mapLogRow>[0]>(),
+      buildSummaryD1(env.DB, shopId),
+    ]);
+
+    return json({
+      computers,
+      licensedDevices: shopRow?.licensed_devices ?? 1,
+      activePairingCode,
+      agentLogs: logsRes.results.map(mapLogRow),
+      summary,
+    });
+  }
+
+  const pairingMatch = path.match(/^\/api\/shop\/([^/]+)\/pairing-code$/);
+  if (method === 'POST' && pairingMatch) {
+    const shopId = pairingMatch[1];
+    const auth = await requireShopAuth(req, env, shopId);
+    if ('response' in auth) return auth.response;
+
+    const shopRow = await getShopRowById(env.DB, shopId);
+    if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
+    const access = evaluateSubscriptionAccess(mapShopRow(shopRow));
+    if (!access.active) {
+      await appendAgentLogD1(env.DB, {
+        shopId,
+        hostname: 'LICENSE-GATE',
+        level: 'error',
+        message: 'সক্রিয় সাবস্ক্রিপশন না থাকায় পেয়ারিং কোড তৈরি ব্লক করা হয়েছে (HTTP 402)।',
+      });
+      return json({ error: access.reason, code: 'SUBSCRIPTION_REQUIRED' }, 402);
+    }
+
+    const code = generatePairingCode(6);
+    const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM pairing_codes WHERE shop_id = ? AND used = 0').bind(shopId),
+      env.DB.prepare('INSERT INTO pairing_codes (code, shop_id, expires_at, used) VALUES (?, ?, ?, 0)').bind(
+        code,
+        shopId,
+        expiresAt,
+      ),
+    ]);
+    await appendAgentLogD1(env.DB, {
+      shopId,
+      hostname: 'DASHBOARD',
+      level: 'info',
+      message: `নতুন ১৫ মিনিটের পেয়ারিং কোড তৈরি হয়েছে (${code})।`,
+    });
+    return json({ pairingCode: { code, shopId, expiresAt, used: false } }, 201);
+  }
+
+  const togglePrinterMatch = path.match(/^\/api\/shop\/([^/]+)\/computers\/([^/]+)\/printers\/([^/]+)$/);
+  if (method === 'PATCH' && togglePrinterMatch) {
+    const [, shopId, computerId, printerId] = togglePrinterMatch;
+    const auth = await requireShopAuth(req, env, shopId);
+    if ('response' in auth) return auth.response;
+
+    const shopRow = await getShopRowById(env.DB, shopId);
+    const prtRow = await env.DB.prepare(
+      'SELECT * FROM printers WHERE id = ? AND computer_id = ? AND shop_id = ? LIMIT 1',
+    )
+      .bind(printerId, computerId, shopId)
+      .first<{ id: string; enabled: number; status: 'ready' | 'busy' | 'offline' | 'paper_jam' }>();
+    if (!shopRow || !prtRow) return json({ error: 'প্রিন্টার পাওয়া যায়নি।' }, 404);
+
+    const body = await readJson<{ enabled?: boolean; status?: 'ready' | 'busy' | 'offline' | 'paper_jam' }>(req);
+    let enabled = Boolean(prtRow.enabled);
+    let status = prtRow.status;
+
+    if (typeof body.enabled === 'boolean') {
+      if (body.enabled && !enabled) {
+        const access = evaluateSubscriptionAccess(mapShopRow(shopRow));
+        if (!access.active) return json({ error: access.reason, code: 'SUBSCRIPTION_REQUIRED' }, 402);
+        const countRes = await env.DB.prepare(
+          'SELECT COUNT(*) AS cnt FROM printers WHERE shop_id = ? AND enabled = 1',
+        )
+          .bind(shopId)
+          .first<{ cnt: number }>();
+        const activeCount = Number(countRes?.cnt ?? 0);
+        if (activeCount >= shopRow.licensed_devices) {
+          return json(
+            {
+              error: `আপনার প্ল্যানে সর্বোচ্চ ${shopRow.licensed_devices}টি প্রিন্টার চালু করা যাবে। আরও প্রিন্টার চালু করতে বিল ও পেমেন্ট পেজ থেকে ডিভাইস লাইসেন্স বাড়ান।`,
+              code: 'DEVICE_LIMIT_REACHED',
+            },
+            402,
+          );
+        }
+      }
+      enabled = body.enabled;
+      status = enabled ? 'ready' : 'offline';
+    }
+    if (body.status) status = body.status;
+
+    await env.DB.prepare('UPDATE printers SET enabled = ?, status = ? WHERE id = ?')
+      .bind(enabled ? 1 : 0, status, printerId)
+      .run();
+
+    const computers = await getComputersForShop(env.DB, shopId);
+    const printer = computers.find((c) => c.id === computerId)?.printers.find((p) => p.id === printerId);
+    return json({ printer, summary: await buildSummaryD1(env.DB, shopId) });
+  }
+
+  const deleteCompMatch = path.match(/^\/api\/shop\/([^/]+)\/computers\/([^/]+)$/);
+  if (method === 'DELETE' && deleteCompMatch) {
+    const [, shopId, computerId] = deleteCompMatch;
+    const auth = await requireShopAuth(req, env, shopId);
+    if ('response' in auth) return auth.response;
+    await env.DB.prepare('DELETE FROM computers WHERE id = ? AND shop_id = ?').bind(computerId, shopId).run();
+    return json({ ok: true });
+  }
+
+  // === Windows Print Agent Authenticated Endpoints ===
+  if (method === 'POST' && path === '/api/agent/pair') {
+    const body = await readJson<{
+      code?: string;
+      hostname?: string;
+      osVersion?: string;
+      agentVersion?: string;
+      isDemo?: boolean;
+      printers?: WindowsPrinterRaw[];
+    }>(req);
+
+    const normalizedCode = body.code?.trim().toUpperCase() ?? '';
+    const pairing = await env.DB.prepare(
+      'SELECT code, shop_id, expires_at, used FROM pairing_codes WHERE code = ? AND used = 0 LIMIT 1',
+    )
+      .bind(normalizedCode)
+      .first<{ code: string; shop_id: string; expires_at: string; used: number }>();
+    if (!pairing || isPairingCodeExpired(pairing.expires_at)) {
+      return json({ error: 'পেয়ারিং কোডটি ভুল অথবা ১৫ মিনিটের মেয়াদ শেষ হয়ে গেছে।' }, 400);
+    }
+
+    const shopRow = await getShopRowById(env.DB, pairing.shop_id);
+    if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
+    const access = evaluateSubscriptionAccess(mapShopRow(shopRow));
+    if (!access.active) {
+      await appendAgentLogD1(env.DB, {
+        shopId: shopRow.id,
+        hostname: body.hostname?.trim() || 'UNLICENSED-PC',
+        level: 'error',
+        message: 'সক্রিয় সাবস্ক্রিপশন না থাকায় Windows এজেন্ট পেয়ারিং বাতিল করা হয়েছে (HTTP 402)।',
+      });
+      return json({ error: access.reason, code: 'SUBSCRIPTION_REQUIRED' }, 402);
+    }
+
+    const hostname = body.hostname?.trim() || `SHOP-PC-${Math.floor(10 + Math.random() * 89)}`;
+    const discovered = Array.isArray(body.printers) ? normalizeDiscoveredPrinters(body.printers) : [];
+    const activeCountRes = await env.DB.prepare(
+      'SELECT COUNT(*) AS cnt FROM printers WHERE shop_id = ? AND enabled = 1',
+    )
+      .bind(shopRow.id)
+      .first<{ cnt: number }>();
+    const canAutoEnableFirst = Number(activeCountRes?.cnt ?? 0) < shopRow.licensed_devices;
+
+    const printers =
+      discovered.length > 0
+        ? discovered.map((p, idx) => ({
+            id: `prt-${crypto.randomUUID().slice(0, 6)}`,
+            ...p,
+            enabled: idx === 0 && canAutoEnableFirst,
+            totalPrintedJobs: 0,
+          }))
+        : [
+            {
+              id: `prt-${crypto.randomUUID().slice(0, 6)}`,
+              name: 'HP LaserJet Pro M404dn',
+              model: 'HP LaserJet Pro M404dn',
+              connection: 'USB' as const,
+              supportsColor: false,
+              supportsDuplex: true,
+              paperSizes: ['A4' as const, 'Legal' as const],
+              enabled: false,
+              status: 'ready' as const,
+              totalPrintedJobs: 0,
+            },
+          ];
+
+    const computerId = `pc-${crypto.randomUUID().slice(0, 8)}`;
+    const rawAgentToken = randomHexToken(24);
+    const agentTokenHash = await sha256Hex(rawAgentToken);
+    const isDemo = Boolean(body.isDemo);
+    const now = new Date().toISOString();
+
+    const statements = [
+      env.DB.prepare('UPDATE pairing_codes SET used = 1 WHERE code = ?').bind(pairing.code),
+      env.DB.prepare(
+        `INSERT INTO computers (
+          id, shop_id, hostname, os_version, agent_version, is_demo,
+          agent_token_hash, online, last_heartbeat_at, paired_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      ).bind(
+        computerId,
+        shopRow.id,
+        hostname,
+        body.osVersion?.trim() || 'Windows 10 Pro (64-bit)',
+        body.agentVersion?.trim() || '1.4.0',
+        isDemo ? 1 : 0,
+        agentTokenHash,
+        now,
+        now,
+      ),
+      ...printers.map((p) =>
+        env.DB.prepare(
+          `INSERT INTO printers (
+            id, computer_id, shop_id, name, model, connection,
+            supports_color, supports_duplex, paper_sizes_json, enabled, status, total_printed_jobs
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        ).bind(
+          p.id,
+          computerId,
+          shopRow.id,
+          p.name,
+          p.model,
+          p.connection,
+          p.supportsColor ? 1 : 0,
+          p.supportsDuplex ? 1 : 0,
+          JSON.stringify(p.paperSizes),
+          p.enabled ? 1 : 0,
+          p.status,
+        ),
+      ),
+    ];
+    await env.DB.batch(statements);
+
+    await appendAgentLogD1(env.DB, {
+      shopId: shopRow.id,
+      computerId,
+      hostname,
+      level: 'success',
+      message: isDemo
+        ? `ডেমো টেস্ট কম্পিউটার যুক্ত হয়েছে (${printers.length}টি প্রিন্টার)।`
+        : `আসল Print Agent পেয়ার হয়েছে — ${printers.length}টি প্রিন্টার শনাক্ত।`,
+    });
+
+    const computer: AgentComputer = {
+      id: computerId,
+      shopId: shopRow.id,
+      hostname,
+      osVersion: body.osVersion?.trim() || 'Windows 10 Pro (64-bit)',
+      agentVersion: body.agentVersion?.trim() || '1.4.0',
+      isDemo,
+      online: true,
+      lastHeartbeatAt: now,
+      pairedAt: now,
+      printers,
+    };
+    return json({ computer, agentToken: rawAgentToken }, 201);
+  }
+
+  if (method === 'POST' && path === '/api/agent/heartbeat') {
+    const body = await readJson<{ computerId?: string; agentVersion?: string; printers?: WindowsPrinterRaw[] }>(req);
+    const auth = await authenticateAgent(req, env, body.computerId);
+    if ('response' in auth) return auth.response;
+
+    const shopRow = await getShopRowById(env.DB, auth.computer.shopId);
+    if (shopRow) {
+      const access = evaluateSubscriptionAccess(mapShopRow(shopRow));
+      if (!access.active) return json({ error: access.reason, code: 'SUBSCRIPTION_REQUIRED' }, 402);
+    }
+
+    const now = new Date().toISOString();
+    await env.DB.prepare('UPDATE computers SET online = 1, last_heartbeat_at = ?, agent_version = ? WHERE id = ?')
+      .bind(now, body.agentVersion?.trim() || auth.computer.agentVersion, auth.computer.id)
+      .run();
+
+    if (Array.isArray(body.printers) && body.printers.length > 0) {
+      const discovered = normalizeDiscoveredPrinters(body.printers);
+      const existingByName = new Map(auth.computer.printers.map((p) => [p.name.toLowerCase(), p]));
+      for (const d of discovered) {
+        const existing = existingByName.get(d.name.toLowerCase());
+        if (existing) {
+          await env.DB.prepare(
+            'UPDATE printers SET model = ?, connection = ?, supports_color = ?, supports_duplex = ?, paper_sizes_json = ?, status = ? WHERE id = ?',
+          )
+            .bind(
+              d.model,
+              d.connection,
+              d.supportsColor ? 1 : 0,
+              d.supportsDuplex ? 1 : 0,
+              JSON.stringify(d.paperSizes),
+              existing.status === 'busy' ? 'busy' : d.status,
+              existing.id,
+            )
+            .run();
+        } else {
+          await env.DB.prepare(
+            `INSERT INTO printers (
+              id, computer_id, shop_id, name, model, connection,
+              supports_color, supports_duplex, paper_sizes_json, enabled, status, total_printed_jobs
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0)`,
+          )
+            .bind(
+              `prt-${crypto.randomUUID().slice(0, 6)}`,
+              auth.computer.id,
+              auth.computer.shopId,
+              d.name,
+              d.model,
+              d.connection,
+              d.supportsColor ? 1 : 0,
+              d.supportsDuplex ? 1 : 0,
+              JSON.stringify(d.paperSizes),
+              d.status,
+            )
+            .run();
+        }
+      }
+    }
+
+    const refreshed = await getComputerByIdOrToken(env.DB, { computerId: auth.computer.id });
+    return json({ ok: true, computer: refreshed?.computer ?? auth.computer });
+  }
+
+  if (method === 'GET' && path === '/api/agent/jobs') {
+    const auth = await authenticateAgent(req, env, url.searchParams.get('computerId') || undefined);
+    if ('response' in auth) return auth.response;
+
+    const shopRow = await getShopRowById(env.DB, auth.computer.shopId);
+    if (shopRow) {
+      const access = evaluateSubscriptionAccess(mapShopRow(shopRow));
+      if (!access.active) return json({ error: access.reason, code: 'SUBSCRIPTION_REQUIRED' }, 402);
+    }
+
+    const rows = await env.DB.prepare(
+      'SELECT * FROM orders WHERE assigned_computer_id = ? AND status = ? ORDER BY created_at ASC',
+    )
+      .bind(auth.computer.id, 'printing')
+      .all<Parameters<typeof mapOrderRow>[0]>();
+
+    const jobs = rows.results.map((r) => {
+      const o = mapOrderRow(r);
+      return {
+        id: o.id,
+        tokenNumber: o.tokenNumber,
+        printerName: o.assignedPrinterName,
+        fileName: o.fileName,
+        fileMimeType: o.fileMimeType,
+        fileSizeBytes: o.fileSizeBytes,
+        fileSha256: o.fileSha256 ?? null,
+        fileAvailable: Boolean(o.fileAvailable),
+        copies: o.copies,
+        paperSize: o.paperSize,
+        printSide: o.printSide,
+        colorMode: o.colorMode,
+        pageRange: o.pageRange,
+        printCommand: o.printCommand ?? buildOrderPrintCommand(o),
+      };
+    });
+
+    return json({ jobs, polledAt: new Date().toISOString() });
+  }
+
+  const agentFileMatch = path.match(/^\/api\/agent\/jobs\/([^/]+)\/file$/);
+  if (method === 'GET' && agentFileMatch) {
+    const auth = await authenticateAgent(req, env);
+    if ('response' in auth) return auth.response;
+
+    const shopRow = await getShopRowById(env.DB, auth.computer.shopId);
+    if (shopRow) {
+      const access = evaluateSubscriptionAccess(mapShopRow(shopRow));
+      if (!access.active) return json({ error: access.reason, code: 'SUBSCRIPTION_REQUIRED' }, 402);
+    }
+
+    const orderRow = await getOrderRowById(env.DB, agentFileMatch[1]);
+    if (!orderRow) return json({ error: 'অর্ডার পাওয়া যায়নি।' }, 404);
+    if (orderRow.shop_id !== auth.computer.shopId) {
+      return json({ error: 'এই অর্ডারে প্রবেশের অনুমতি নেই।' }, 403);
+    }
+
+    const file = await readEphemeralFileEdge(env, orderRow);
+    if (!file) return json({ error: 'ফাইলটি ইতিমধ্যেই মুছে ফেলা হয়েছে বা সার্ভারে সংরক্ষিত নেই।' }, 404);
+
+    await appendAgentLogD1(env.DB, {
+      shopId: orderRow.shop_id,
+      computerId: auth.computer.id,
+      hostname: auth.computer.hostname,
+      level: 'info',
+      message: `টোকেন #${orderRow.token_number} (${file.fileName}) বাইনারি ফাইল এজেন্ট ডাউনলোড করেছে।`,
+    });
+
+    const outBuf = new ArrayBuffer(file.bytes.byteLength);
+    new Uint8Array(outBuf).set(file.bytes);
+    return new Response(outBuf, {
+      status: 200,
+      headers: {
+        'Content-Type': file.mimeType,
+        'Content-Length': String(file.bytes.byteLength),
+        'X-Ozzyl-Sha256': file.sha256,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  }
+
+  const agentStatusMatch = path.match(/^\/api\/agent\/jobs\/([^/]+)\/status$/);
+  if (method === 'POST' && agentStatusMatch) {
+    const body = await readJson<{ computerId?: string; status?: 'printing' | 'completed' | 'failed'; errorMessage?: string }>(req);
+    const auth = await authenticateAgent(req, env, body.computerId);
+    if ('response' in auth) return auth.response;
+
+    const shopRow = await getShopRowById(env.DB, auth.computer.shopId);
+    if (shopRow) {
+      const access = evaluateSubscriptionAccess(mapShopRow(shopRow));
+      if (!access.active) return json({ error: access.reason, code: 'SUBSCRIPTION_REQUIRED' }, 402);
+    }
+
+    const orderRow = await getOrderRowById(env.DB, agentStatusMatch[1]);
+    if (!orderRow) return json({ error: 'অর্ডার পাওয়া যায়নি।' }, 404);
+    if (orderRow.shop_id !== auth.computer.shopId) {
+      return json({ error: 'এই অর্ডারের অবস্থা পরিবর্তনের অনুমতি নেই।' }, 403);
+    }
+
+    const now = new Date().toISOString();
+    if (body.status === 'completed') {
+      await wipeEphemeralFileEdge(env, orderRow.id);
+      const lastJob = JSON.stringify({
+        tokenNumber: orderRow.token_number,
+        fileName: orderRow.file_name,
+        printerName: orderRow.assigned_printer_name || 'Local Printer',
+        at: now,
+      });
+      await env.DB.batch([
+        env.DB.prepare(
+          'UPDATE orders SET status = ?, completed_at = ?, error_message = NULL, file_available = 0, file_deleted = 1, file_deleted_at = ?, storage_backend = NULL WHERE id = ?',
+        ).bind('completed', now, now, orderRow.id),
+        env.DB.prepare('UPDATE computers SET last_printed_job_json = ? WHERE id = ?').bind(lastJob, auth.computer.id),
+        ...(orderRow.assigned_printer_id
+          ? [
+              env.DB.prepare(
+                'UPDATE printers SET status = ?, total_printed_jobs = total_printed_jobs + 1 WHERE id = ?',
+              ).bind('ready', orderRow.assigned_printer_id),
+            ]
+          : []),
+      ]);
+      await appendAgentLogD1(env.DB, {
+        shopId: orderRow.shop_id,
+        computerId: auth.computer.id,
+        hostname: auth.computer.hostname,
+        level: 'success',
+        message: `টোকেন #${orderRow.token_number} (${orderRow.file_name}) প্রিন্ট সম্পন্ন — সার্ভার থেকে ফাইল স্থায়ীভাবে মুছে ফেলা হয়েছে।`,
+      });
+    } else if (body.status === 'failed') {
+      const errMsg = body.errorMessage?.trim() || 'স্থানীয় প্রিন্টারে ত্রুটি দেখা দিয়েছে।';
+      await env.DB.prepare('UPDATE orders SET status = ?, error_message = ? WHERE id = ?')
+        .bind('failed', errMsg, orderRow.id)
+        .run();
+      if (orderRow.assigned_printer_id) {
+        await env.DB.prepare('UPDATE printers SET status = ? WHERE id = ?')
+          .bind('paper_jam', orderRow.assigned_printer_id)
+          .run();
+      }
+      await appendAgentLogD1(env.DB, {
+        shopId: orderRow.shop_id,
+        computerId: auth.computer.id,
+        hostname: auth.computer.hostname,
+        level: 'error',
+        message: `টোকেন #${orderRow.token_number} ব্যর্থ — ${errMsg}`,
+      });
+    } else {
+      await env.DB.prepare('UPDATE orders SET status = ? WHERE id = ?').bind('printing', orderRow.id).run();
+      if (orderRow.assigned_printer_id) {
+        await env.DB.prepare('UPDATE printers SET status = ? WHERE id = ?')
+          .bind('busy', orderRow.assigned_printer_id)
+          .run();
+      }
+    }
+
+    const updated = await getOrderRowById(env.DB, orderRow.id);
+    const mapped = mapOrderRow(updated!);
+    return json({ ok: true, order: mapped, fileDeleted: mapped.fileDeleted });
+  }
+
+  // === Public Agent Downloads ===
+  if (method === 'GET' && path === '/api/agent/download/exe') {
+    const repo = (env.GITHUB_REPO || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
+    const tag = (env.GITHUB_RELEASE_TAG || 'agent-latest').trim();
+    if (repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+      const releaseUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/Ozzyl-Print-Agent-v1.4.0.exe`;
+      return Response.redirect(releaseUrl, 302);
+    }
+    return Response.redirect(`${new URL(req.url).origin}/api/agent/download/zip`, 302);
+  }
+
+  if (method === 'GET' && path === '/api/agent/download/zip') {
+    const files = ['Install-OzzylAgent.bat', 'ozzyl-agent.ps1', 'ozzyl-agent.mjs', 'README.md'];
+    const enc = new TextEncoder();
+    const entries: Array<{ name: string; content: Uint8Array }> = [];
+    for (const fileName of files) {
+      const content = await fetchAgentAssetText(req, env, fileName);
+      if (content !== null) {
+        entries.push({ name: `Ozzyl-Windows-Agent/${fileName}`, content: enc.encode(content) });
+      }
+    }
+    if (entries.length === 0) return json({ error: 'উইন্ডোজ এজেন্ট প্যাকেজ পাওয়া যায়নি।' }, 404);
+    const zipBytes = buildZipArchiveWeb(entries);
+    const buf = new ArrayBuffer(zipBytes.byteLength);
+    new Uint8Array(buf).set(zipBytes);
+    return new Response(buf, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': 'attachment; filename="Ozzyl-Windows-Agent-v1.4.0.zip"',
+        'Content-Length': String(zipBytes.byteLength),
+      },
+    });
+  }
+
+  const downloadMap: Record<string, { file: string; downloadName: string; type: string }> = {
+    '/api/agent/download/ps1': { file: 'ozzyl-agent.ps1', downloadName: 'ozzyl-agent.ps1', type: 'text/plain; charset=utf-8' },
+    '/api/agent/download/bat': { file: 'Install-OzzylAgent.bat', downloadName: 'Install-OzzylAgent.bat', type: 'application/x-bat; charset=utf-8' },
+    '/api/agent/download-script': { file: 'ozzyl-agent.mjs', downloadName: 'ozzyl-agent.mjs', type: 'application/javascript; charset=utf-8' },
+    '/api/agent/download/readme': { file: 'README.md', downloadName: 'Ozzyl-Agent-README.md', type: 'text/markdown; charset=utf-8' },
+  };
+  if (method === 'GET' && downloadMap[path]) {
+    const meta = downloadMap[path];
+    const content = await fetchAgentAssetText(req, env, meta.file);
+    if (content === null) return json({ error: 'ফাইলটি পাওয়া যায়নি।' }, 404);
+    return new Response(content, {
+      status: 200,
+      headers: {
+        'Content-Type': meta.type,
+        'Content-Disposition': `attachment; filename="${meta.downloadName}"`,
+      },
+    });
+  }
+
+  // === Billing & Subscription ===
+  const billingMatch = path.match(/^\/api\/shop\/([^/]+)\/billing$/);
+  if (method === 'GET' && billingMatch) {
+    const shopId = billingMatch[1];
+    const auth = await requireShopAuth(req, env, shopId);
+    if ('response' in auth) return auth.response;
+    const shopRow = await getShopRowById(env.DB, shopId);
+    if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
+    const shop = mapShopRow(shopRow);
+    const [invRes, prtCntRes] = await Promise.all([
+      env.DB.prepare('SELECT * FROM invoices WHERE shop_id = ? ORDER BY created_at DESC')
+        .bind(shopId)
+        .all<Parameters<typeof mapInvoiceRow>[0]>(),
+      env.DB.prepare('SELECT COUNT(*) AS cnt FROM printers WHERE shop_id = ? AND enabled = 1')
+        .bind(shopId)
+        .first<{ cnt: number }>(),
+    ]);
+    const access = evaluateSubscriptionAccess(shop);
+    return json({
+      ratePerDevice: MONTHLY_RATE_PER_DEVICE,
+      licensedDevices: shop.licensedDevices,
+      activePrinters: Number(prtCntRes?.cnt ?? 0),
+      referralBalance: shop.referralBalance,
+      subscriptionStatus: access.status,
+      subscriptionActive: access.active,
+      trialEndsAt: shop.trialEndsAt,
+      subscriptionEndsAt: shop.subscriptionEndsAt,
+      invoices: invRes.results.map(mapInvoiceRow),
+    });
+  }
+
+  const billingPayMatch = path.match(/^\/api\/shop\/([^/]+)\/billing\/pay$/);
+  if (method === 'POST' && billingPayMatch) {
+    const shopId = billingPayMatch[1];
+    const auth = await requireShopAuth(req, env, shopId);
+    if ('response' in auth) return auth.response;
+    const shopRow = await getShopRowById(env.DB, shopId);
+    if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
+    const shop = mapShopRow(shopRow);
+
+    const body = await readJson<{
+      deviceCount?: number;
+      months?: 1 | 3 | 6 | 12;
+      applyReferralCredit?: boolean;
+      paymentMethod?: 'bkash' | 'nagad' | 'card';
+    }>(req);
+
+    const months: 1 | 3 | 6 | 12 =
+      body.months === 3 || body.months === 6 || body.months === 12 ? body.months : 1;
+    const deviceCount = Math.max(1, Math.min(200, Math.floor(Number(body.deviceCount) || shop.licensedDevices)));
+    const bill = calculateSubscriptionBill({
+      deviceCount,
+      months,
+      referralBalance: shop.referralBalance,
+      applyReferralCredit: Boolean(body.applyReferralCredit),
+    });
+
+    const invoiceId = `inv-${Date.now().toString().slice(-6)}`;
+    const trxId = `OZL${randomHexToken(4).toUpperCase()}`;
+    const paymentMethod = body.paymentMethod === 'nagad' || body.paymentMethod === 'card' ? body.paymentMethod : 'bkash';
+    const createdAt = new Date().toISOString();
+    const newReferral = Math.max(0, shop.referralBalance - bill.referralCreditUsed);
+    const currentEnd = Math.max(Date.now(), new Date(shop.subscriptionEndsAt).getTime());
+    const newEnd = new Date(currentEnd + months * 30 * 86_400_000).toISOString();
+
+    await env.DB.batch([
+      env.DB.prepare(
+        'UPDATE shops SET subscription_status = ?, licensed_devices = ?, referral_balance = ?, subscription_ends_at = ? WHERE id = ?',
+      ).bind('active', deviceCount, newReferral, newEnd, shopId),
+      env.DB.prepare(
+        `INSERT INTO invoices (
+          id, shop_id, months, device_count, rate_per_device,
+          subtotal, term_discount_amount, referral_credit_used, total_payable,
+          payment_method, trx_id, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?)`,
+      ).bind(
+        invoiceId,
+        shopId,
+        months,
+        deviceCount,
+        MONTHLY_RATE_PER_DEVICE,
+        bill.subtotal,
+        bill.termDiscountAmount,
+        bill.referralCreditUsed,
+        bill.totalPayable,
+        paymentMethod,
+        trxId,
+        createdAt,
+      ),
+    ]);
+
+    await appendAgentLogD1(env.DB, {
+      shopId,
+      hostname: 'BILLING',
+      level: 'success',
+      message: `সাবস্ক্রিপশন সক্রিয় (${deviceCount}টি ডিভাইস · ${months} মাস · TrxID ${trxId}) — Windows এজেন্ট আনলকড।`,
+    });
+
+    const updatedShop = await getShopRowById(env.DB, shopId);
+    const invoice = {
+      id: invoiceId,
+      shopId,
+      months,
+      deviceCount,
+      ratePerDevice: MONTHLY_RATE_PER_DEVICE,
+      subtotal: bill.subtotal,
+      termDiscountAmount: bill.termDiscountAmount,
+      referralCreditUsed: bill.referralCreditUsed,
+      totalPayable: bill.totalPayable,
+      paymentMethod,
+      trxId,
+      status: 'paid' as const,
+      createdAt,
+    };
+    return json({ invoice, shop: mapShopRow(updatedShop!), summary: await buildSummaryD1(env.DB, shopId) }, 201);
+  }
+
+  const expiryMatch = path.match(/^\/api\/shop\/([^/]+)\/billing\/simulate-expiry$/);
+  if (method === 'POST' && expiryMatch) {
+    const shopId = expiryMatch[1];
+    const auth = await requireShopAuth(req, env, shopId);
+    if ('response' in auth) return auth.response;
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString();
+    await env.DB.prepare('UPDATE shops SET subscription_status = ?, subscription_ends_at = ? WHERE id = ?')
+      .bind('expired', yesterday, shopId)
+      .run();
+    await appendAgentLogD1(env.DB, {
+      shopId,
+      hostname: 'LICENSE-GATE',
+      level: 'error',
+      message: 'সাবস্ক্রিপশন মেয়াদোত্তীর্ণ — Windows এজেন্ট পেয়ারিং ও প্রিন্টিং লক করা হয়েছে (HTTP 402)।',
+    });
+    const updatedShop = await getShopRowById(env.DB, shopId);
+    return json({ shop: mapShopRow(updatedShop!), summary: await buildSummaryD1(env.DB, shopId) });
+  }
+
+  return json({ error: 'API রুটটি পাওয়া যায়নি।' }, 404);
+}
+
+export default {
+  async fetch(req: Request, env: WorkerEnv, _ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(req.url);
+
+    if (url.pathname.startsWith('/api/')) {
+      try {
+        return await handleApi(req, env, url);
+      } catch (err) {
+        console.error('Worker API error:', err);
+        return json({ error: 'সার্ভারে অপ্রত্যাশিত সমস্যা হয়েছে। অনুগ্রহ করে পরে আবার চেষ্টা করুন।' }, 500);
+      }
+    }
+
+    if (env.ASSETS) {
+      const assetRes = await env.ASSETS.fetch(req);
+      if (assetRes.status !== 404) return assetRes;
+      // SPA fallback for client routes
+      return env.ASSETS.fetch(new Request(`${url.origin}/index.html`, req));
+    }
+
+    return new Response('Ozzyl Printing Worker API is running.', { status: 200 });
+  },
+
+  async scheduled(_event: ScheduledEvent, env: WorkerEnv, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      purgeExpiredDataEdge(env).then((res) => {
+        console.log('Ozzyl cron purge complete:', res);
+      }),
+    );
+  },
+};

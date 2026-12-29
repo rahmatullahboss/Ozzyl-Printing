@@ -25,6 +25,12 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          // Bundle /agent templates into dist/agent for Cloudflare Workers static asset downloads
+          const agentSrc = path.resolve(__dirname, 'agent');
+          const agentDist = path.resolve(distDir, 'agent');
+          if (fs.existsSync(distDir) && fs.existsSync(agentSrc)) {
+            fs.cpSync(agentSrc, agentDist, {recursive: true, force: true});
+          }
         },
       },
     ],

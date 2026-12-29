@@ -98,6 +98,9 @@ export function CustomerPortal({
         setShop(res.shop);
         setQueueCount(res.activeQueueCount);
         setPaymentMethod(res.shop.bkashEnabled ? 'bkash' : 'cash');
+        if (res.acceptingOrders === false) {
+          setFormError('এই দোকানের প্রিন্ট সার্ভিসটি সাময়িকভাবে বন্ধ আছে (সাবস্ক্রিপশন নবায়ন প্রয়োজন)।');
+        }
       })
       .catch((err) => {
         if (!active) return;

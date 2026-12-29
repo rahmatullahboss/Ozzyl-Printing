@@ -174,7 +174,7 @@ export function BillingTab({
                 <span className="px-4 font-mono font-bold tabular-nums">{toBnDigits(deviceCount)}</span>
                 <button
                   type="button"
-                  onClick={() => setDeviceCount((d) => Math.min(20, d + 1))}
+                  onClick={() => setDeviceCount((d) => Math.min(200, d + 1))}
                   className="p-2 hover:bg-[#111318]/5 cursor-pointer"
                   aria-label="ডিভাইস বাড়ান"
                 >

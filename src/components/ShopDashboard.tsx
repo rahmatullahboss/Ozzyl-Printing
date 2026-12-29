@@ -107,9 +107,47 @@ export function ShopDashboard({
     });
   }, [refreshAll]);
 
-  // Real-time SSE stream for instant incoming QR orders + sound alert chime
+  // Real-time SSE stream for instant incoming QR orders + polling fallback for stateless Cloudflare Workers
   useEffect(() => {
     const source = new EventSource(`/api/shop/${shop.id}/stream`);
+    let pollTimer: number | null = null;
+    let lastKnownOrderIds = new Set<string>();
+    let initializedIds = false;
+
+    const startPolling = () => {
+      if (pollTimer !== null) return;
+      pollTimer = window.setInterval(() => {
+        api.getOrders(shop.id, 'all')
+          .then((res) => {
+            if (!initializedIds) {
+              lastKnownOrderIds = new Set(res.orders.map((o) => o.id));
+              initializedIds = true;
+            } else {
+              const incoming = res.orders.find((o) => o.status === 'pending' && !lastKnownOrderIds.has(o.id));
+              if (incoming) {
+                if (soundEnabledRef.current) playNewOrderChime();
+                setLiveToast(`নতুন অর্ডার! টোকেন #${toBnDigits(incoming.tokenNumber)} · ${formatBdt(incoming.totalPrice)}`);
+                setTimeout(() => setLiveToast(null), 5000);
+              }
+              lastKnownOrderIds = new Set(res.orders.map((o) => o.id));
+            }
+            refreshAll().catch(() => {});
+          })
+          .catch(() => {});
+      }, 5000);
+    };
+
+    source.addEventListener('connected', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as { mode?: string };
+        if (data.mode === 'polling-fallback') {
+          source.close();
+          startPolling();
+        }
+      } catch {
+        // Ignore malformed event
+      }
+    });
 
     source.addEventListener('order-created', (event) => {
       try {
@@ -137,8 +175,13 @@ export function ShopDashboard({
       refreshAll().catch(() => {});
     });
 
+    source.addEventListener('error', () => {
+      startPolling();
+    });
+
     return () => {
       source.close();
+      if (pollTimer !== null) window.clearInterval(pollTimer);
     };
   }, [shop.id, refreshAll]);
 
@@ -224,11 +267,13 @@ export function ShopDashboard({
           </div>
           <button
             type="button"
-            onClick={onExitToHome}
-            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md border border-[#111318]/15 text-[13px] font-semibold text-[#111318]/80 hover:bg-[#f3f4f6] cursor-pointer"
+            onClick={() => {
+              api.logout().finally(() => onExitToHome());
+            }}
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md border border-[#0f1f1b]/15 text-[13px] font-semibold text-[#0f1f1b]/80 hover:bg-[#ecf7f3] cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
-            <span>হোম পেজে ফিরুন</span>
+            <span>লগআউট / হোম পেজ</span>
           </button>
         </div>
       </aside>

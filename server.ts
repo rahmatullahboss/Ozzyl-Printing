@@ -345,11 +345,32 @@ app.get('/api/shop/:shopId/stream', (req, res) => {
   });
 });
 
+// === Health Check (Parity with Cloudflare Workers) ===
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    runtime: 'node-express-preview',
+    database: 'local-json',
+    fileStorage: 'ephemeral-memory',
+  });
+});
+
+app.post('/api/auth/logout', (_req, res) => {
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/me', (_req, res) => {
+  const db = loadDb();
+  const demoShop = db.shops[0];
+  res.json({ authenticated: true, shop: demoShop, summary: buildSummary(demoShop.id) });
+});
+
 // === Auth / Shop Bootstrap ===
 app.post('/api/auth/login', (req, res) => {
   const db = loadDb();
   const body = req.body as {
     email?: string;
+    password?: string;
     name?: string;
     createNewShop?: boolean;
     shopName?: string;
@@ -396,9 +417,9 @@ app.post('/api/auth/login', (req, res) => {
         legalMultiplier: 1.5,
         a3Multiplier: 2,
       },
-      subscriptionStatus: 'inactive',
-      trialEndsAt: new Date(Date.now()).toISOString(),
-      subscriptionEndsAt: new Date(Date.now()).toISOString(),
+      subscriptionStatus: 'active',
+      trialEndsAt: new Date(Date.now() + 14 * 86_400_000).toISOString(),
+      subscriptionEndsAt: new Date(Date.now() + 14 * 86_400_000).toISOString(),
       referralBalance: 0,
       licensedDevices: 1,
       nextTokenNumber: 1,
@@ -448,6 +469,7 @@ app.get('/api/shops/:slug', (req, res) => {
       bkashMerchantNumber: shop.bkashMerchantNumber,
     },
     capabilities: { supportsColor, supportsA3, supportsDuplex },
+    acceptingOrders: evaluateSubscriptionAccess(shop).active,
     activeQueueCount: activeOrders.length,
   });
 });
@@ -535,6 +557,15 @@ app.post('/api/shops/:slug/orders', (req, res) => {
   const shop = db.shops.find((s) => s.slug === req.params.slug);
   if (!shop) {
     res.status(404).json({ error: 'দোকান পাওয়া যায়নি।' });
+    return;
+  }
+
+  const subAccess = evaluateSubscriptionAccess(shop);
+  if (!subAccess.active) {
+    res.status(402).json({
+      error: 'এই দোকানটির সাবস্ক্রিপশন বর্তমানে বন্ধ বা মেয়াদোত্তীর্ণ। অনুগ্রহ করে দোকানদারের সাথে যোগাযোগ করুন।',
+      code: 'SUBSCRIPTION_REQUIRED',
+    });
     return;
   }
 
@@ -1344,7 +1375,7 @@ app.post('/api/shop/:shopId/billing/pay', (req, res) => {
   };
   const months: 1 | 3 | 6 | 12 =
     body.months === 3 || body.months === 6 || body.months === 12 ? body.months : 1;
-  const deviceCount = Math.max(1, Math.min(20, Math.floor(Number(body.deviceCount) || shop.licensedDevices)));
+  const deviceCount = Math.max(1, Math.min(200, Math.floor(Number(body.deviceCount) || shop.licensedDevices)));
 
   const bill = calculateSubscriptionBill({
     deviceCount,
