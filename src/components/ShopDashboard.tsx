@@ -26,7 +26,7 @@ import type {
 } from '../shared/types.ts';
 import { api } from '../utils/api.ts';
 import { playNewOrderChime } from '../utils/sound.ts';
-import { OzilLogo } from './OzilLogo.tsx';
+import { OzzylLogo } from './OzzylLogo.tsx';
 import { BillingTab } from './dashboard/BillingTab.tsx';
 import { DevicesTab } from './dashboard/DevicesTab.tsx';
 import { OrdersTab } from './dashboard/OrdersTab.tsx';
@@ -163,14 +163,14 @@ export function ShopDashboard({
         />
       )}
 
-      {/* Left Sidebar for Ozil Printing dashboard */}
+      {/* Left Sidebar for Ozzyl Printing dashboard */}
       <aside
         className={`no-print fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-white border-r border-[#0f1f1b]/10 flex flex-col transition-transform lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         <div className="h-16 px-5 border-b border-[#0f1f1b]/10 flex items-center justify-between">
-          <OzilLogo size="sm" onClick={onExitToHome} />
+          <OzzylLogo size="sm" onClick={onExitToHome} />
           <button
             type="button"
             className="lg:hidden p-1.5 rounded-md hover:bg-[#111318]/5 cursor-pointer"

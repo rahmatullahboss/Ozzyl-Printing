@@ -28,7 +28,7 @@ import type {
   ShopPricing,
 } from '../shared/types.ts';
 import { api } from '../utils/api.ts';
-import { OzilLogo } from './OzilLogo.tsx';
+import { OzzylLogo } from './OzzylLogo.tsx';
 
 interface CustomerPortalProps {
   shopSlug: string;
@@ -239,7 +239,7 @@ export function CustomerPortal({
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
-            <OzilLogo size="sm" onClick={onBackHome} />
+            <OzzylLogo size="sm" onClick={onBackHome} />
           </div>
           <button
             type="button"

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Menu, X } from 'lucide-react';
-import { OzilLogo } from './OzilLogo.tsx';
+import { OzzylLogo } from './OzzylLogo.tsx';
 
 export type PublicRoute = 'home' | 'guide' | 'printers' | 'terms' | 'privacy';
 
@@ -36,7 +36,7 @@ export function PublicHeader({
     <header className="sticky top-0 z-40 bg-[#f6f8f7]/95 backdrop-blur-sm border-b border-[#0f1f1b]/10">
       <div className="max-w-6xl mx-auto px-5 h-[68px] flex items-center justify-between gap-8">
         {/* Zone 1: Single wordmark */}
-        <OzilLogo onClick={() => handleLink('home')} />
+        <OzzylLogo onClick={() => handleLink('home')} />
 
         {/* Zone 2: 5 concise single-line nav links */}
         <nav className="hidden md:flex items-center gap-7" aria-label="প্রধান মেনু">

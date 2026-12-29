@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Ozil Printing Agent (Cross-platform Node.js 22+)
+ * Ozzyl Printing Agent (Cross-platform Node.js 22+)
  * Usage:
- *   node ozil-agent.mjs --server http://localhost:3000 --code ABC123
- *   node ozil-agent.mjs --server http://localhost:3000   (after first pairing)
+ *   node ozzyl-agent.mjs --server http://localhost:3000 --code ABC123
+ *   node ozzyl-agent.mjs --server http://localhost:3000   (after first pairing)
  */
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -13,9 +13,9 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 const AGENT_VERSION = '1.4.0';
-const CONFIG_DIR = path.join(os.homedir(), '.ozil-print-agent');
+const CONFIG_DIR = path.join(os.homedir(), '.ozzyl-print-agent');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
-const TEMP_JOB_DIR = path.join(os.tmpdir(), 'ozil-print-jobs');
+const TEMP_JOB_DIR = path.join(os.tmpdir(), 'ozzyl-print-jobs');
 
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
 fs.mkdirSync(TEMP_JOB_DIR, { recursive: true });
@@ -26,7 +26,7 @@ function parseArg(flag) {
 }
 
 const defaultServer = '__SERVER_URL__'.startsWith('__') ? 'http://localhost:3000' : '__SERVER_URL__';
-const serverUrl = (parseArg('--server') || process.env.OZIL_API || defaultServer).replace(/\/$/, '');
+const serverUrl = (parseArg('--server') || process.env.OZZYL_API || defaultServer).replace(/\/$/, '');
 const pairingCodeArg = parseArg('--code') || process.argv[2];
 
 function loadConfig() {
@@ -80,7 +80,7 @@ async function discoverLocalPrinters() {
   } catch {
     return [
       {
-        Name: 'Ozil Virtual Printer (Local Test)',
+        Name: 'Ozzyl Virtual Printer (Local Test)',
         DriverName: 'Node.js Loopback Printer',
         PortName: 'USB001',
         PrinterStatus: 'Normal',
@@ -133,7 +133,7 @@ async function printJobLocally(job, localPath) {
   settings.push(`${Math.max(1, Number(job.copies) || 1)}x`);
 
   if (process.platform === 'win32') {
-    const sumatra = path.join(process.env.APPDATA || '', 'OzilPrintAgent', 'SumatraPDF.exe');
+    const sumatra = path.join(process.env.APPDATA || '', 'OzzylPrintAgent', 'SumatraPDF.exe');
     if (fs.existsSync(sumatra)) {
       await execFileAsync(sumatra, [
         '-print-to',
@@ -154,7 +154,7 @@ async function run() {
   let config = loadConfig();
   if (!config || !config.agentToken || (pairingCodeArg && /^[A-Za-z0-9]{6}$/.test(pairingCodeArg))) {
     if (!pairingCodeArg) {
-      console.error('Usage: node ozil-agent.mjs --server <URL> --code <6-CHAR-CODE>');
+      console.error('Usage: node ozzyl-agent.mjs --server <URL> --code <6-CHAR-CODE>');
       process.exit(1);
     }
     config = await pair(pairingCodeArg);
@@ -162,10 +162,10 @@ async function run() {
 
   const headers = {
     Authorization: `Bearer ${config.agentToken}`,
-    'X-Ozil-Agent-Token': config.agentToken,
+    'X-Ozzyl-Agent-Token': config.agentToken,
   };
 
-  console.log(`Ozil Printing Agent v${AGENT_VERSION} connected to ${config.serverUrl} as ${config.hostname}`);
+  console.log(`Ozzyl Printing Agent v${AGENT_VERSION} connected to ${config.serverUrl} as ${config.hostname}`);
   let lastHeartbeat = 0;
 
   setInterval(async () => {

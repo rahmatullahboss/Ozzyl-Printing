@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { X } from 'lucide-react';
 import { api } from '../utils/api.ts';
 import type { DashboardSummary, Shop } from '../shared/types.ts';
-import { OzilLogo } from './OzilLogo.tsx';
+import { OzzylLogo } from './OzzylLogo.tsx';
 
 interface LoginModalProps {
   open: boolean;
@@ -72,7 +72,7 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
         </button>
 
         <div className="mb-6">
-          <OzilLogo size="sm" />
+          <OzzylLogo size="sm" />
         </div>
 
         <h2 id="login-dialog-title" className="text-[22px] font-bold text-[#111318] m-0">

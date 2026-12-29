@@ -71,7 +71,7 @@ function extractAgentToken(req: express.Request): string {
   if (auth.toLowerCase().startsWith('bearer ')) {
     return auth.slice(7).trim();
   }
-  return (req.get('x-ozil-agent-token') || req.get('x-mudron-agent-token') || '').trim();
+  return (req.get('x-ozzyl-agent-token') || req.get('x-mudron-agent-token') || '').trim();
 }
 
 function authenticateAgentComputer(
@@ -105,7 +105,7 @@ function authenticateAgentComputer(
 function buildOrderPrintCommand(order: PrintOrder): string | undefined {
   if (!order.assignedPrinterName) return undefined;
   const ext = path.extname(order.fileName) || '.pdf';
-  const tempPath = `%TEMP%\\OzilPrintJobs\\token-${order.tokenNumber}-${order.id}${ext}`;
+  const tempPath = `%TEMP%\\OzzylPrintJobs\\token-${order.tokenNumber}-${order.id}${ext}`;
   return formatSumatraCommandPreview({
     printerName: order.assignedPrinterName,
     filePath: tempPath,
@@ -379,7 +379,7 @@ app.post('/api/auth/login', (req, res) => {
       slug,
       name: shopName,
       ownerName: body.name?.trim() || 'দোকান মালিক',
-      ownerEmail: body.email?.trim() || `${slug}@ozilprinting.local`,
+      ownerEmail: body.email?.trim() || `${slug}@ozzylprinting.local`,
       phone,
       address,
       autoPrint: false,
@@ -1140,7 +1140,7 @@ app.get('/api/agent/jobs/:orderId/file', (req, res) => {
 
   res.setHeader('Content-Type', fileRecord.mimeType || 'application/octet-stream');
   res.setHeader('Content-Length', String(fileRecord.buffer.length));
-  res.setHeader('X-Ozil-Sha256', fileRecord.sha256);
+  res.setHeader('X-Ozzyl-Sha256', fileRecord.sha256);
   res.setHeader('Cache-Control', 'no-store');
   res.send(fileRecord.buffer);
 });
@@ -1229,7 +1229,7 @@ app.get('/api/agent/download/exe', (_req, res) => {
   const repo = (process.env.GITHUB_REPO || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
   const tag = (process.env.GITHUB_RELEASE_TAG || 'agent-latest').trim();
   if (repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
-    const releaseUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/Ozil-Print-Agent-v1.4.0.exe`;
+    const releaseUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/Ozzyl-Print-Agent-v1.4.0.exe`;
     res.redirect(302, releaseUrl);
     return;
   }
@@ -1239,13 +1239,13 @@ app.get('/api/agent/download/exe', (_req, res) => {
 
 app.get('/api/agent/download/zip', (req, res) => {
   const origin = getRequestOrigin(req);
-  const files = ['Install-OzilAgent.bat', 'ozil-agent.ps1', 'ozil-agent.mjs', 'README.md'];
+  const files = ['Install-OzzylAgent.bat', 'ozzyl-agent.ps1', 'ozzyl-agent.mjs', 'README.md'];
   const entries: Array<{ name: string; content: Buffer }> = [];
   for (const fileName of files) {
     const fullPath = path.join(AGENT_DIR, fileName);
     if (!fs.existsSync(fullPath)) continue;
     const content = fs.readFileSync(fullPath, 'utf8').replaceAll('__SERVER_URL__', origin);
-    entries.push({ name: `Ozil-Windows-Agent/${fileName}`, content: Buffer.from(content, 'utf8') });
+    entries.push({ name: `Ozzyl-Windows-Agent/${fileName}`, content: Buffer.from(content, 'utf8') });
   }
 
   if (entries.length === 0) {
@@ -1255,7 +1255,7 @@ app.get('/api/agent/download/zip', (req, res) => {
 
   const zipBuffer = buildZipArchive(entries);
   res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', 'attachment; filename="Ozil-Windows-Agent-v1.4.0.zip"');
+  res.setHeader('Content-Disposition', 'attachment; filename="Ozzyl-Windows-Agent-v1.4.0.zip"');
   res.setHeader('Content-Length', String(zipBuffer.length));
   res.send(zipBuffer);
 });
@@ -1264,8 +1264,8 @@ app.get('/api/agent/download/ps1', (req, res) => {
   sendAgentTemplate(
     req,
     res,
-    'ozil-agent.ps1',
-    'ozil-agent.ps1',
+    'ozzyl-agent.ps1',
+    'ozzyl-agent.ps1',
     'text/plain; charset=utf-8',
   );
 });
@@ -1274,8 +1274,8 @@ app.get('/api/agent/download/bat', (req, res) => {
   sendAgentTemplate(
     req,
     res,
-    'Install-OzilAgent.bat',
-    'Install-OzilAgent.bat',
+    'Install-OzzylAgent.bat',
+    'Install-OzzylAgent.bat',
     'application/x-bat; charset=utf-8',
   );
 });
@@ -1284,8 +1284,8 @@ app.get('/api/agent/download-script', (req, res) => {
   sendAgentTemplate(
     req,
     res,
-    'ozil-agent.mjs',
-    'ozil-agent.mjs',
+    'ozzyl-agent.mjs',
+    'ozzyl-agent.mjs',
     'application/javascript; charset=utf-8',
   );
 });
@@ -1295,7 +1295,7 @@ app.get('/api/agent/download/readme', (req, res) => {
     req,
     res,
     'README.md',
-    'Ozil-Agent-README.md',
+    'Ozzyl-Agent-README.md',
     'text/markdown; charset=utf-8',
   );
 });
@@ -1429,11 +1429,11 @@ async function startServer(): Promise<void> {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Ozil Printing server running on http://localhost:${PORT}`);
+    console.log(`Ozzyl Printing server running on http://localhost:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start Ozil Printing server:', err);
+  console.error('Failed to start Ozzyl Printing server:', err);
   process.exit(1);
 });

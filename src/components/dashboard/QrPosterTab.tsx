@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, Copy, ExternalLink, Printer } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import type { Shop } from '../../shared/types.ts';
-import { OzilLogo } from '../OzilLogo.tsx';
+import { OzzylLogo } from '../OzzylLogo.tsx';
 
 interface QrPosterTabProps {
   shop: Shop;
@@ -29,7 +29,7 @@ export function QrPosterTab({ shop, onOpenCustomerPortal }: QrPosterTabProps) {
       <div className="lg:col-span-6 flex justify-center">
         <div className="print-only-poster w-full max-w-sm bg-white border-2 border-[#0f1f1b] rounded-2xl p-8 text-center space-y-5">
           <div className="flex justify-center">
-            <OzilLogo size="sm" />
+            <OzzylLogo size="sm" />
           </div>
           <div>
             <h3 className="text-[24px] font-bold text-[#0f1f1b] m-0">{shop.name}</h3>

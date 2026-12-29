@@ -69,8 +69,8 @@ export function DevicesTab({
   const hasOnlinePc = Boolean(primaryComputer?.online);
 
   const cliPairingCommand = pairingCode
-    ? `node ozil-agent.mjs --server ${serverOrigin} --code ${pairingCode.code}`
-    : `node ozil-agent.mjs --server ${serverOrigin} --code <PAIRING_CODE>`;
+    ? `node ozzyl-agent.mjs --server ${serverOrigin} --code ${pairingCode.code}`
+    : `node ozzyl-agent.mjs --server ${serverOrigin} --code <PAIRING_CODE>`;
 
   const handleGenerateCode = async () => {
     setBusy(true);
@@ -204,7 +204,7 @@ export function DevicesTab({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h3 className="text-[16px] font-bold text-[#0f1f1b] m-0">
-              Ozil Printing Windows Agent ডাউনলোড
+              Ozzyl Printing Windows Agent ডাউনলোড
             </h3>
             <p className="text-[13px] text-[#4b5b56] m-0 mt-1 max-w-2xl">
               যেকোনো কেউ বিনামূল্যে ডাউনলোড ও ইনস্টল করতে পারবেন, তবে পেয়ার করে প্রিন্টিং চালু করতে সক্রিয় সাবস্ক্রিপশন ও ৬ অক্ষরের পেয়ারিং কোড আবশ্যক।
@@ -223,7 +223,7 @@ export function DevicesTab({
             <Download className="w-5 h-5 text-white shrink-0 mt-0.5" />
             <div className="min-w-0">
               <div className="text-[14px] font-bold">Windows অ্যাপ (.exe)</div>
-              <div className="font-mono text-[11px] text-white/80 truncate">Ozil-Print-Agent-v1.4.0.exe</div>
+              <div className="font-mono text-[11px] text-white/80 truncate">Ozzyl-Print-Agent-v1.4.0.exe</div>
             </div>
           </a>
 
@@ -234,7 +234,7 @@ export function DevicesTab({
             <Download className="w-5 h-5 text-[#6ee7b7] shrink-0 mt-0.5" />
             <div className="min-w-0">
               <div className="text-[14px] font-bold">পূর্ণ প্যাকেজ (.zip)</div>
-              <div className="font-mono text-[11px] text-white/75 truncate">Ozil-Windows-Agent-v1.4.0.zip</div>
+              <div className="font-mono text-[11px] text-white/75 truncate">Ozzyl-Windows-Agent-v1.4.0.zip</div>
             </div>
           </a>
 
@@ -245,7 +245,7 @@ export function DevicesTab({
             <Download className="w-5 h-5 text-[#0d7a5f] shrink-0 mt-0.5" />
             <div className="min-w-0">
               <div className="text-[14px] font-bold">One-Click ইনস্টলার</div>
-              <div className="font-mono text-[11px] text-[#4b5b56] truncate">Install-OzilAgent.bat</div>
+              <div className="font-mono text-[11px] text-[#4b5b56] truncate">Install-OzzylAgent.bat</div>
             </div>
           </a>
 
@@ -256,7 +256,7 @@ export function DevicesTab({
             <Terminal className="w-5 h-5 text-[#0d7a5f] shrink-0 mt-0.5" />
             <div className="min-w-0">
               <div className="text-[14px] font-bold">Node.js এজেন্ট</div>
-              <div className="font-mono text-[11px] text-[#4b5b56] truncate">ozil-agent.mjs</div>
+              <div className="font-mono text-[11px] text-[#4b5b56] truncate">ozzyl-agent.mjs</div>
             </div>
           </a>
         </div>
@@ -419,14 +419,14 @@ export function DevicesTab({
           )}
         </div>
 
-        {/* Interactive Ozil Printing Windows Desktop / Taskbar Tray Preview */}
+        {/* Interactive Ozzyl Printing Windows Desktop / Taskbar Tray Preview */}
         {showTrayPreview && (
           <aside className="bg-[#f3f5f4] border border-[#0f1f1b]/18 rounded-xl overflow-hidden self-start shadow-xs">
             {/* Windows-style titlebar */}
             <div className="bg-white border-b border-[#0f1f1b]/10 px-3.5 py-2.5 flex items-center justify-between text-[12px]">
               <div className="flex items-center gap-2 font-semibold text-[#0f1f1b]">
                 <span className="inline-block w-2.5 h-2.5 rounded-sm bg-[#0d7a5f]" />
-                <span>Ozil Printing Agent (প্রিভিউ)</span>
+                <span>Ozzyl Printing Agent (প্রিভিউ)</span>
               </div>
               <span className="font-mono text-[#111318]/45">—  □  ×</span>
             </div>

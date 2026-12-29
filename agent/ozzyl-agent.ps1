@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-  Ozil Printing Agent v1.4.0 for Windows 10/11 (64-bit)
-  Connects shop printers to the Ozil Printing QR Server using SumatraPDF.
+  Ozzyl Printing Agent v1.4.0 for Windows 10/11 (64-bit)
+  Connects shop printers to the Ozzyl Printing QR Server using SumatraPDF.
 #>
 param(
   [string]$ServerUrl = "__SERVER_URL__",
@@ -16,8 +16,8 @@ if ([string]::IsNullOrWhiteSpace($ServerUrl) -or $ServerUrl -eq "__SERVER_URL__"
 $ServerUrl = $ServerUrl.TrimEnd("/")
 
 $AgentVersion = "1.4.0"
-$DataDir = Join-Path $env:APPDATA "OzilPrintAgent"
-$TempJobDir = Join-Path $env:TEMP "OzilPrintJobs"
+$DataDir = Join-Path $env:APPDATA "OzzylPrintAgent"
+$TempJobDir = Join-Path $env:TEMP "OzzylPrintJobs"
 $ConfigPath = Join-Path $DataDir "config.json"
 $SumatraPath = Join-Path $DataDir "SumatraPDF.exe"
 $LocalSumatraPath = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "SumatraPDF.exe"
@@ -44,7 +44,7 @@ $ExcludedPatterns = @(
   "Zebra"
 )
 
-function Get-OzilPrinters {
+function Get-OzzylPrinters {
   $list = @()
   try {
     $printers = Get-Printer -ErrorAction Stop
@@ -189,7 +189,7 @@ function Show-PairingDialog {
 }
 
 function Pair-Computer([string]$Code) {
-  $printers = Get-OzilPrinters
+  $printers = Get-OzzylPrinters
   $osCaption = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).Caption
   if (-not $osCaption) { $osCaption = "Windows 10/11 64-bit" }
 
@@ -238,7 +238,7 @@ $config = Load-Config
 if (-not $config -or -not $config.agentToken) {
   if ([string]::IsNullOrWhiteSpace($PairingCode)) {
     if ($Headless) {
-      $PairingCode = Read-Host "Enter 6-character pairing code from Ozil Printing Dashboard"
+      $PairingCode = Read-Host "Enter 6-character pairing code from Ozzyl Printing Dashboard"
     } else {
       $PairingCode = Show-PairingDialog
     }
@@ -260,7 +260,7 @@ if (-not $Headless) {
     Add-Type -AssemblyName System.Drawing
     $tray = New-Object System.Windows.Forms.NotifyIcon
     $tray.Icon = [System.Drawing.SystemIcons]::Application
-    $tray.Text = "Ozil Printing Agent — $($config.hostname)"
+    $tray.Text = "Ozzyl Printing Agent — $($config.hostname)"
     $tray.Visible = $true
 
     $menu = New-Object System.Windows.Forms.ContextMenuStrip
@@ -273,10 +273,10 @@ if (-not $Headless) {
 
 $headers = @{
   "Authorization" = "Bearer $($config.agentToken)"
-  "X-Ozil-Agent-Token" = "$($config.agentToken)"
+  "X-Ozzyl-Agent-Token" = "$($config.agentToken)"
 }
 
-Write-Host "Ozil Printing Agent v$AgentVersion running for $($config.hostname) -> $ServerUrl"
+Write-Host "Ozzyl Printing Agent v$AgentVersion running for $($config.hostname) -> $ServerUrl"
 $lastHeartbeat = [DateTime]::MinValue
 
 while ($true) {
@@ -285,14 +285,14 @@ while ($true) {
       $hbBody = @{
         computerId = $config.computerId
         agentVersion = $AgentVersion
-        printers = (Get-OzilPrinters)
+        printers = (Get-OzzylPrinters)
       } | ConvertTo-Json -Depth 6
       Invoke-RestMethod -Uri "$ServerUrl/api/agent/heartbeat" -Method Post -Headers $headers -ContentType "application/json" -Body $hbBody | Out-Null
       $lastHeartbeat = Get-Date
     }
 
     $resp = Invoke-RestMethod -Uri "$ServerUrl/api/agent/jobs?computerId=$($config.computerId)" -Method Get -Headers $headers
-    if ($tray) { $tray.Text = "Ozil Printing Agent (অনলাইন) — $($config.hostname)" }
+    if ($tray) { $tray.Text = "Ozzyl Printing Agent (অনলাইন) — $($config.hostname)" }
 
     foreach ($job in $resp.jobs) {
       $safeExt = [System.IO.Path]::GetExtension($job.fileName)
@@ -335,12 +335,12 @@ while ($true) {
       $statusCode = [int]$_.Exception.Response.StatusCode
     }
     if ($statusCode -eq 402) {
-      if ($tray) { $tray.Text = "Ozil Printing Agent (লকড — সাবস্ক্রিপশন প্রয়োজন)" }
-      Write-Warning "Subscription required/expired. Printing paused until renewed in Ozil Dashboard."
+      if ($tray) { $tray.Text = "Ozzyl Printing Agent (লকড — সাবস্ক্রিপশন প্রয়োজন)" }
+      Write-Warning "Subscription required/expired. Printing paused until renewed in Ozzyl Dashboard."
       Start-Sleep -Seconds 15
       continue
     }
-    if ($tray) { $tray.Text = "Ozil Printing Agent (অফলাইন) — পুনরায় চেষ্টা করছে..." }
+    if ($tray) { $tray.Text = "Ozzyl Printing Agent (অফলাইন) — পুনরায় চেষ্টা করছে..." }
     Write-Warning "Sync error: $($_.Exception.Message)"
   }
 

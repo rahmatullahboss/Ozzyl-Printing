@@ -16,12 +16,12 @@ export function GuidePage({ onOpenDashboard, onOpenPrinters }: GuidePageProps) {
     {
       num: '২',
       title: 'প্রিন্ট এজেন্ট ডাউনলোড করুন',
-      desc: 'ড্যাশবোর্ডের ডিভাইস পেজের উপরের ডান কোণে থাকা "ডাউনলোড" বাটনে চাপুন। Ozil Printing Agent ফাইলটি ডাউনলোড হবে।',
+      desc: 'ড্যাশবোর্ডের ডিভাইস পেজের উপরের ডান কোণে থাকা "ডাউনলোড" বাটনে চাপুন। Ozzyl Printing Agent ফাইলটি ডাউনলোড হবে।',
     },
     {
       num: '৩',
       title: 'এজেন্ট চালু করুন',
-      desc: 'ডাউনলোড হওয়া ফাইলটি ডাবল ক্লিক করে চালু করুন। ডেস্কটপে ও Start মেনুতে Ozil Printing শর্টকাট তৈরি হবে।',
+      desc: 'ডাউনলোড হওয়া ফাইলটি ডাবল ক্লিক করে চালু করুন। ডেস্কটপে ও Start মেনুতে Ozzyl Printing শর্টকাট তৈরি হবে।',
     },
     {
       num: '৪',
@@ -57,17 +57,17 @@ export function GuidePage({ onOpenDashboard, onOpenPrinters }: GuidePageProps) {
           <div className="space-y-2 max-w-xl">
             <div className="flex items-center gap-2 text-[15px] font-bold text-[#0f1f1b]">
               <Lock className="w-4 h-4 text-[#0d7a5f]" />
-              <span>Ozil Printing Windows Agent (v1.4.0)</span>
+              <span>Ozzyl Printing Windows Agent (v1.4.0)</span>
             </div>
             <p className="text-[14px] text-[#4b5b56] m-0 leading-[1.6]">
               যেকোনো কেউ বিনামূল্যে ডাউনলোড ও ইনস্টল করতে পারবেন। তবে পেয়ার করে প্রিন্ট অর্ডার চালু করতে ড্যাশবোর্ডে সক্রিয় সাবস্ক্রিপশন থাকা আবশ্যক।
             </p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-mono text-[#0d7a5f]">
-              <a href="/api/agent/download/bat" className="hover:underline">Install-OzilAgent.bat</a>
+              <a href="/api/agent/download/bat" className="hover:underline">Install-OzzylAgent.bat</a>
               <span className="text-[#0f1f1b]/30">·</span>
-              <a href="/api/agent/download/ps1" className="hover:underline">ozil-agent.ps1</a>
+              <a href="/api/agent/download/ps1" className="hover:underline">ozzyl-agent.ps1</a>
               <span className="text-[#0f1f1b]/30">·</span>
-              <a href="/api/agent/download-script" className="hover:underline">ozil-agent.mjs</a>
+              <a href="/api/agent/download-script" className="hover:underline">ozzyl-agent.mjs</a>
             </div>
           </div>
           <div className="flex flex-col gap-2 shrink-0">

@@ -1,4 +1,4 @@
-import { OzilLogo } from './OzilLogo.tsx';
+import { OzzylLogo } from './OzzylLogo.tsx';
 import type { PublicRoute } from './PublicHeader.tsx';
 
 interface PublicFooterProps {
@@ -10,7 +10,7 @@ export function PublicFooter({ onNavigate }: PublicFooterProps) {
     <footer className="bg-[#0f1f1b] text-white border-t border-white/10">
       <div className="max-w-6xl mx-auto px-5 py-12 space-y-8">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <OzilLogo size="sm" tone="light" onClick={() => onNavigate('home')} />
+          <OzzylLogo size="sm" tone="light" onClick={() => onNavigate('home')} />
           <nav className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[14px] font-medium text-white/75">
             <button type="button" onClick={() => onNavigate('home', 'how-it-works')} className="hover:text-white cursor-pointer whitespace-nowrap">
               কীভাবে চলে
@@ -45,7 +45,7 @@ export function PublicFooter({ onNavigate }: PublicFooterProps) {
               গোপনীয়তা নীতি
             </button>
           </nav>
-          <p className="m-0">© ওজিল প্রিন্টিং (Ozil Printing) · ওজিলের একটি সেবা</p>
+          <p className="m-0">© ওজিল প্রিন্টিং (Ozzyl Printing) · ওজিলের একটি সেবা</p>
         </div>
       </div>
     </footer>

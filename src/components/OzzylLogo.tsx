@@ -1,10 +1,10 @@
-interface OzilLogoProps {
+interface OzzylLogoProps {
   onClick?: () => void;
   size?: 'sm' | 'md';
   tone?: 'dark' | 'light';
 }
 
-export function OzilLogo({ onClick, size = 'md', tone = 'dark' }: OzilLogoProps) {
+export function OzzylLogo({ onClick, size = 'md', tone = 'dark' }: OzzylLogoProps) {
   const iconSize = size === 'sm' ? 28 : 32;
   const textColor = tone === 'light' ? 'text-white' : 'text-[#0f1f1b]';
   const focusRing = tone === 'light' ? 'focus-visible:ring-white' : 'focus-visible:ring-[#0d7a5f]';
@@ -25,7 +25,7 @@ export function OzilLogo({ onClick, size = 'md', tone = 'dark' }: OzilLogoProps)
         aria-hidden="true"
         className="shrink-0"
       >
-        {/* Minimalist geometric Ozil Printing aperture & sheet mark */}
+        {/* Minimalist geometric Ozzyl Printing aperture & sheet mark */}
         <rect x="2" y="2" width="32" height="32" rx="8" fill={tone === 'light' ? '#10b981' : '#0f1f1b'} />
         <path
           d="M11 10H21L25 14V26C25 27.1046 24.1046 28 23 28H11C9.89543 28 9 27.1046 9 26V12C9 10.8954 9.89543 10 11 10Z"
