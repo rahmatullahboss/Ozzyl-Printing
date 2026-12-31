@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Ozzyl Printing Agent v1.0.0 for Windows 10/11 (64-bit)
   Connects shop printers to the Ozzyl Printing QR Server using SumatraPDF.
@@ -10,7 +10,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-if ([string]::IsNullOrWhiteSpace($ServerUrl) -or $ServerUrl -eq "__SERVER_URL__") {
+if ([string]::IsNullOrWhiteSpace($ServerUrl) -or $ServerUrl -match '^__[A-Z_]+__$') {
   $ServerUrl = "http://localhost:3000"
 }
 $ServerUrl = $ServerUrl.TrimEnd("/")
@@ -20,7 +20,8 @@ $DataDir = Join-Path $env:APPDATA "OzzylPrintAgent"
 $TempJobDir = Join-Path $env:TEMP "OzzylPrintJobs"
 $ConfigPath = Join-Path $DataDir "config.json"
 $SumatraPath = Join-Path $DataDir "SumatraPDF.exe"
-$LocalSumatraPath = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "SumatraPDF.exe"
+$ScriptDir = if ($MyInvocation.MyCommand.Path) { Split-Path -Parent $MyInvocation.MyCommand.Path } else { [System.AppDomain]::CurrentDomain.BaseDirectory }
+$LocalSumatraPath = Join-Path $ScriptDir "SumatraPDF.exe"
 $SumatraDownloadUrl = "https://www.sumatrapdfreader.org/dl/rel/3.5.2/SumatraPDF-3.5.2-64.zip"
 
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
@@ -235,6 +236,9 @@ function Pair-Computer([string]$Code) {
 }
 
 $config = Load-Config
+if ($config -and -not [string]::IsNullOrWhiteSpace($config.serverUrl)) {
+  $ServerUrl = $config.serverUrl.TrimEnd("/")
+}
 if (-not $config -or -not $config.agentToken) {
   if ([string]::IsNullOrWhiteSpace($PairingCode)) {
     if ($Headless) {
@@ -307,7 +311,7 @@ while ($true) {
         Write-Host "Printing -> $($job.printerName) [$settings]"
 
         if ($hasSumatra -and (Test-Path -LiteralPath $SumatraPath)) {
-          $argList = @("-print-to", $job.printerName, "-print-settings", $settings, "-silent", $localPath)
+          $argList = @("-print-to", "`"$($job.printerName)`"", "-print-settings", "`"$settings`"", "-silent", "`"$localPath`"")
           $proc = Start-Process -FilePath $SumatraPath -ArgumentList $argList -Wait -PassThru -WindowStyle Hidden
           if ($proc.ExitCode -ne 0) {
             throw "SumatraPDF exited with code $($proc.ExitCode)"

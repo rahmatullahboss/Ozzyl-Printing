@@ -1,7 +1,7 @@
 @echo off
 title Ozzyl Printing Agent Installer v1.0.0
 set "SERVER_URL=__SERVER_URL__"
-if "%SERVER_URL%"=="__SERVER_URL__" set "SERVER_URL=http://localhost:3000"
+if "%SERVER_URL:~0,2%"=="__" set "SERVER_URL=http://localhost:3000"
 
 set "INSTALL_DIR=%APPDATA%\OzzylPrintAgent"
 if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"

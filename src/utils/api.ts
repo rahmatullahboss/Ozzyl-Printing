@@ -9,7 +9,7 @@ import type {
   ShopSettingsPatch,
 } from '../shared/types.ts';
 
-// Session token lives strictly in JS memory (never localStorage/sessionStorage)
+// Session persists via HttpOnly cookie; optional in-memory token supports non-cookie callers
 let inMemorySessionToken: string | null = null;
 
 export function setSessionToken(token: string | null): void {
@@ -29,6 +29,7 @@ async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
     headers.Authorization = `Bearer ${inMemorySessionToken}`;
   }
   const res = await fetch(url, {
+    credentials: 'same-origin',
     ...options,
     headers,
   });

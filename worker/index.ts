@@ -63,6 +63,33 @@ import type { ExecutionContext, ScheduledEvent, WorkerEnv } from './types.ts';
 import { buildZipArchiveWeb } from './zip.ts';
 
 const SESSION_TTL_MS = 7 * 86_400_000;
+const SESSION_COOKIE_NAME = 'ozzyl_session';
+
+function parseCookie(req: Request, name: string): string {
+  const raw = req.headers.get('cookie') || '';
+  if (!raw) return '';
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    const key = part.slice(0, eq).trim();
+    if (key === name) {
+      return decodeURIComponent(part.slice(eq + 1).trim());
+    }
+  }
+  return '';
+}
+
+function buildSessionCookie(req: Request, token: string, maxAgeSeconds: number): string {
+  const isHttps = new URL(req.url).protocol === 'https:';
+  const secure = isHttps ? '; Secure' : '';
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}${secure}`;
+}
+
+function extractSessionToken(req: Request): string {
+  const bearer = extractBearerToken(req);
+  if (bearer) return bearer;
+  return parseCookie(req, SESSION_COOKIE_NAME);
+}
 
 function json(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(data), {
@@ -121,7 +148,7 @@ async function createSession(env: WorkerEnv, shopId: string): Promise<string> {
 }
 
 async function getSessionShopId(req: Request, env: WorkerEnv): Promise<string | null> {
-  const token = extractBearerToken(req);
+  const token = extractSessionToken(req);
   if (!token) return null;
   const tokenHash = await sha256Hex(token);
   const row = await env.DB.prepare(
@@ -379,6 +406,7 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
           sessionToken,
         },
         201,
+        { 'Set-Cookie': buildSessionCookie(req, sessionToken, Math.floor(SESSION_TTL_MS / 1000)) },
       );
     }
 
@@ -397,11 +425,15 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
         return json({ error: 'ইমেইল/মোবাইল অথবা পাসওয়ার্ড সঠিক নয়।' }, 401);
       }
       const sessionToken = await createSession(env, shopRow.id);
-      return json({
-        shop: mapShopRow(shopRow),
-        summary: await buildSummaryD1(env.DB, shopRow.id),
-        sessionToken,
-      });
+      return json(
+        {
+          shop: mapShopRow(shopRow),
+          summary: await buildSummaryD1(env.DB, shopRow.id),
+          sessionToken,
+        },
+        200,
+        { 'Set-Cookie': buildSessionCookie(req, sessionToken, Math.floor(SESSION_TTL_MS / 1000)) },
+      );
     }
 
     // 3. One-click demo shop sign-in
@@ -410,20 +442,24 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       return json({ error: 'ডেমো দোকানটি এখনো সিড করা হয়নি। D1 সিড মাইগ্রেশন চালান।' }, 404);
     }
     const sessionToken = await createSession(env, demoRow.id);
-    return json({
-      shop: mapShopRow(demoRow),
-      summary: await buildSummaryD1(env.DB, demoRow.id),
-      sessionToken,
-    });
+    return json(
+      {
+        shop: mapShopRow(demoRow),
+        summary: await buildSummaryD1(env.DB, demoRow.id),
+        sessionToken,
+      },
+      200,
+      { 'Set-Cookie': buildSessionCookie(req, sessionToken, Math.floor(SESSION_TTL_MS / 1000)) },
+    );
   }
 
   if (method === 'POST' && path === '/api/auth/logout') {
-    const token = extractBearerToken(req);
+    const token = extractSessionToken(req);
     if (token) {
       const hash = await sha256Hex(token);
       await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(hash).run();
     }
-    return json({ ok: true });
+    return json({ ok: true }, 200, { 'Set-Cookie': buildSessionCookie(req, '', 0) });
   }
 
   if (method === 'GET' && path === '/api/auth/me') {

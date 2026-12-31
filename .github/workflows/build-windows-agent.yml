@@ -73,10 +73,17 @@ jobs:
 
       - name: Package Windows ZIP bundle (Agent EXE + SumatraPDF + Installer + Scripts)
         shell: pwsh
+        env:
+          PROD_SERVER_URL: ${{ vars.OZZYL_SERVER_URL || secrets.OZZYL_SERVER_URL }}
         run: |
-          Copy-Item -LiteralPath agent\Install-OzzylAgent.bat -Destination dist-agent\bundle\ -Force
-          Copy-Item -LiteralPath agent\ozzyl-agent.ps1 -Destination dist-agent\bundle\ -Force
-          Copy-Item -LiteralPath agent\ozzyl-agent.mjs -Destination dist-agent\bundle\ -Force
+          $cleanUrl = if (-not [string]::IsNullOrWhiteSpace($env:PROD_SERVER_URL)) { $env:PROD_SERVER_URL.TrimEnd('/') } else { '' }
+          foreach ($f in @('Install-OzzylAgent.bat', 'ozzyl-agent.ps1', 'ozzyl-agent.mjs')) {
+            $content = Get-Content -LiteralPath "agent\$f" -Raw -Encoding UTF8
+            if ($cleanUrl) {
+              $content = $content.Replace('__SERVER_URL__', $cleanUrl)
+            }
+            Set-Content -LiteralPath "dist-agent\bundle\$f" -Value $content -Encoding UTF8
+          }
           Copy-Item -LiteralPath agent\README.md -Destination dist-agent\bundle\ -Force
           Compress-Archive -Path dist-agent\bundle\* -DestinationPath dist-agent\Ozzyl-Windows-Agent-v1.0.0.zip -Force
 
