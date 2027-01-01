@@ -105,6 +105,7 @@ export default function App() {
         initialOrderId={customerOrderId}
         onBackHome={() => handlePublicNavigate('home')}
         onOpenDashboard={handleOpenDashboard}
+        onSelectShop={(slug, orderId) => handleOpenCustomerPortal(slug, orderId)}
       />
     );
   }
@@ -134,6 +135,7 @@ export default function App() {
             demoSlug={activeShop?.slug ?? DEMO_SLUG}
             onStartTrial={() => setLoginOpen(true)}
             onOpenCustomerDemo={() => handleOpenCustomerPortal(activeShop?.slug ?? DEMO_SLUG)}
+            onOpenSavedShop={(slug) => handleOpenCustomerPortal(slug)}
             onNavigate={handlePublicNavigate}
           />
         )}

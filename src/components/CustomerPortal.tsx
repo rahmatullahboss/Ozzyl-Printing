@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bookmark,
   CheckCircle2,
   Clock,
   FileText,
+  History,
   Minus,
+  Phone,
   Plus,
   Printer,
   ShieldCheck,
@@ -31,6 +34,16 @@ import type {
   ShopPricing,
 } from '../shared/types.ts';
 import { api } from '../utils/api.ts';
+import {
+  getRecentCustomerOrders,
+  getSavedCustomerProfile,
+  getSavedShops,
+  recordCustomerOrder,
+  saveCustomerProfile,
+  toggleSavedShop,
+  type RecentCustomerOrderEntry,
+  type SavedShopEntry,
+} from '../utils/customerStorage.ts';
 import { OzzylLogo } from './OzzylLogo.tsx';
 
 interface CustomerPortalProps {
@@ -38,6 +51,7 @@ interface CustomerPortalProps {
   initialOrderId?: string | null;
   onBackHome: () => void;
   onOpenDashboard: () => void;
+  onSelectShop?: (slug: string, orderId?: string) => void;
 }
 
 const SAMPLE_FILES = [
@@ -51,6 +65,7 @@ export function CustomerPortal({
   initialOrderId = null,
   onBackHome,
   onOpenDashboard,
+  onSelectShop,
 }: CustomerPortalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [loadingShop, setLoadingShop] = useState(true);
@@ -69,7 +84,15 @@ export function CustomerPortal({
   const [queueCount, setQueueCount] = useState(0);
   const [acceptingOrders, setAcceptingOrders] = useState(true);
 
+  // Saved shops & local customer history (zero-login convenience)
+  const [savedShops, setSavedShops] = useState<SavedShopEntry[]>(() => getSavedShops());
+  const [recentOrders, setRecentOrders] = useState<RecentCustomerOrderEntry[]>(() =>
+    getRecentCustomerOrders(shopSlug),
+  );
+  const [draggingFile, setDraggingFile] = useState(false);
+
   // Form state
+  const initialProfile = getSavedCustomerProfile();
   const [fileName, setFileName] = useState('');
   const [fileSizeBytes, setFileSizeBytes] = useState(0);
   const [fileMimeType, setFileMimeType] = useState('application/pdf');
@@ -80,12 +103,8 @@ export function CustomerPortal({
   const [paperSize, setPaperSize] = useState<PaperSize>('A4');
   const [printSide, setPrintSide] = useState<PrintSide>('single');
   const [copies, setCopies] = useState(1);
-  const [customerName, setCustomerName] = useState(() => {
-    try { return localStorage.getItem('ozzyl_customer_name') || ''; } catch { return ''; }
-  });
-  const [customerPhone, setCustomerPhone] = useState(() => {
-    try { return localStorage.getItem('ozzyl_customer_phone') || ''; } catch { return ''; }
-  });
+  const [customerName, setCustomerName] = useState(initialProfile.name);
+  const [customerPhone, setCustomerPhone] = useState(initialProfile.phone);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [bkashTrxId, setBkashTrxId] = useState('');
   const [readingFile, setReadingFile] = useState(false);
@@ -100,6 +119,8 @@ export function CustomerPortal({
   useEffect(() => {
     let active = true;
     setLoadingShop(true);
+    setRecentOrders(getRecentCustomerOrders(shopSlug));
+    setSavedShops(getSavedShops());
     api
       .getPublicShop(shopSlug)
       .then((res) => {
@@ -245,10 +266,7 @@ export function CustomerPortal({
       return;
     }
 
-    try {
-      if (customerName.trim()) localStorage.setItem('ozzyl_customer_name', customerName.trim());
-      if (customerPhone.trim()) localStorage.setItem('ozzyl_customer_phone', customerPhone.trim());
-    } catch {}
+    saveCustomerProfile(customerName, customerPhone);
 
     setSubmitting(true);
     try {
@@ -271,6 +289,18 @@ export function CustomerPortal({
       setTrackedOrder(res.order);
       setTrackedOrderId(res.order.id);
       setQueueAhead(res.queueAhead);
+      const { id: createdId, tokenNumber, fileName: createdFile, paperSize: createdPaper, totalPrice, createdAt } = res.order;
+      recordCustomerOrder({
+        orderId: createdId,
+        tokenNumber,
+        shopSlug: shop.slug,
+        shopName: shop.name,
+        fileName: createdFile,
+        paperSize: createdPaper,
+        totalPrice,
+        createdAt,
+      });
+      setRecentOrders(getRecentCustomerOrders(shop.slug));
       try {
         const nextUrl = `${window.location.pathname}?view=customer&shop=${encodeURIComponent(shop.slug)}&order=${encodeURIComponent(res.order.id)}`;
         window.history.replaceState({}, '', nextUrl);
@@ -431,10 +461,71 @@ export function CustomerPortal({
         ) : (
           /* Upload & Order Form */
           <form onSubmit={handleSubmit} className="space-y-5">
-            <div className="bg-white border border-[#111318]/15 rounded-2xl p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h1 className="text-[22px] font-bold text-[#111318] m-0">{shop.name}</h1>
-                <p className="text-[14px] text-[#111318]/65 m-0 mt-0.5">{shop.address}</p>
+            {/* Saved Shops Quick Switcher (if customer saved 2+ shops or another shop) */}
+            {savedShops.length > 0 && onSelectShop && savedShops.some((s) => s.slug !== shop.slug) && (
+              <div className="bg-white border border-[#111318]/12 rounded-xl px-4 py-3 flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#0d7a5f]">
+                  <Bookmark className="w-3.5 h-3.5 fill-current" />
+                  <span>সেভ করা দোকান:</span>
+                </span>
+                {savedShops.map((s) => (
+                  <button
+                    key={s.slug}
+                    type="button"
+                    onClick={() => {
+                      if (s.slug !== shop.slug) onSelectShop(s.slug);
+                    }}
+                    className={`px-2.5 py-1 rounded-full text-[12px] font-semibold transition-colors cursor-pointer ${
+                      s.slug === shop.slug
+                        ? 'bg-[#0d7a5f] text-white'
+                        : 'bg-[#f3f4f6] text-[#111318]/80 hover:bg-[#e5e7eb]'
+                    }`}
+                  >
+                    {s.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="bg-white border border-[#111318]/15 rounded-2xl p-5 sm:p-6 flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1 className="text-[22px] font-bold text-[#111318] m-0">{shop.name}</h1>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = toggleSavedShop({
+                        slug: shop.slug,
+                        name: shop.name,
+                        address: shop.address,
+                        phone: shop.phone,
+                      });
+                      setSavedShops(next);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] font-semibold border transition-colors cursor-pointer ${
+                      savedShops.some((s) => s.slug === shop.slug)
+                        ? 'bg-[#ecfdf5] border-[#0d7a5f] text-[#0d7a5f]'
+                        : 'bg-white border-[#111318]/20 text-[#111318]/75 hover:border-[#0d7a5f] hover:text-[#0d7a5f]'
+                    }`}
+                  >
+                    <Bookmark
+                      className={`w-3.5 h-3.5 ${
+                        savedShops.some((s) => s.slug === shop.slug) ? 'fill-current' : ''
+                      }`}
+                    />
+                    <span>{savedShops.some((s) => s.slug === shop.slug) ? 'সেভ করা আছে' : 'দোকান সেভ করুন'}</span>
+                  </button>
+                </div>
+                <p className="text-[14px] text-[#111318]/65 m-0">{shop.address}</p>
+                {shop.phone && (
+                  <a
+                    href={`tel:${shop.phone}`}
+                    className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#0d7a5f] hover:underline"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>{shop.phone}</span>
+                  </a>
+                )}
               </div>
               <div className="text-right text-[13px] text-[#111318]/75">
                 <div className="font-semibold text-[#111318] font-mono tabular-nums">
@@ -443,6 +534,36 @@ export function CustomerPortal({
                 <div>ফাইল প্রিন্টের পর মুছে যায়</div>
               </div>
             </div>
+
+            {/* Recent Orders for this shop (1-tap live token check) */}
+            {recentOrders.length > 0 && (
+              <div className="bg-white border border-[#111318]/12 rounded-xl px-4 py-3 space-y-2">
+                <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#111318]/70">
+                  <History className="w-3.5 h-3.5 text-[#0d7a5f]" />
+                  <span>আপনার সাম্প্রতিক অর্ডার (স্ট্যাটাস দেখতে ক্লিক করুন)</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {recentOrders.slice(0, 4).map((ro) => (
+                    <button
+                      key={ro.orderId}
+                      type="button"
+                      onClick={() => {
+                        setTrackedOrderId(ro.orderId);
+                        try {
+                          const nextUrl = `${window.location.pathname}?view=customer&shop=${encodeURIComponent(shop.slug)}&order=${encodeURIComponent(ro.orderId)}`;
+                          window.history.replaceState({}, '', nextUrl);
+                        } catch {}
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#fafaf8] hover:bg-[#eff6ff] border border-[#111318]/15 text-[12px] font-medium text-[#111318] cursor-pointer transition-colors"
+                    >
+                      <span className="font-bold text-[#0d7a5f]">#{toBnDigits(ro.tokenNumber)}</span>
+                      <span className="truncate max-w-[140px] font-mono">{ro.fileName}</span>
+                      <span className="text-[#111318]/55">· {formatBdt(ro.totalPrice)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {formError && (
               <div role="alert" className="p-4 rounded-xl bg-[#fef2f2] border border-[#dc2626]/30 text-[14px] font-medium text-[#b91c1c]">
@@ -465,12 +586,35 @@ export function CustomerPortal({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="w-full py-8 px-4 border-2 border-dashed border-[#111318]/25 hover:border-[#1a56db] rounded-xl bg-[#fafaf8] flex flex-col items-center gap-2 cursor-pointer transition-colors"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDraggingFile(true);
+                }}
+                onDragLeave={() => setDraggingFile(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDraggingFile(false);
+                  const dropped = e.dataTransfer.files?.[0] ?? null;
+                  if (dropped) handleFileSelected(dropped);
+                }}
+                className={`w-full py-7 px-4 border-2 border-dashed rounded-xl flex flex-col items-center gap-2 cursor-pointer transition-colors ${
+                  draggingFile
+                    ? 'border-[#0d7a5f] bg-[#ecfdf5]'
+                    : 'border-[#111318]/25 hover:border-[#1a56db] bg-[#fafaf8]'
+                }`}
               >
                 {fileName ? (
                   <>
-                    <FileText className="w-8 h-8 text-[#1a56db]" />
-                    <span className="font-mono font-semibold text-[#111318]">{fileName}</span>
+                    {fileDataUrl && fileMimeType.startsWith('image/') ? (
+                      <img
+                        src={fileDataUrl}
+                        alt={fileName}
+                        className="max-h-32 max-w-[200px] rounded-lg border border-[#111318]/15 object-contain bg-white p-1"
+                      />
+                    ) : (
+                      <FileText className="w-8 h-8 text-[#1a56db]" />
+                    )}
+                    <span className="font-mono font-semibold text-[#111318] break-all">{fileName}</span>
                     <span className="text-[13px] text-[#111318]/65 font-mono tabular-nums">
                       {formatFileSize(fileSizeBytes)} · {toBnDigits(totalPdfPages)} পৃষ্ঠা (পরিবর্তন করতে ক্লিক করুন)
                     </span>
@@ -478,7 +622,7 @@ export function CustomerPortal({
                 ) : (
                   <>
                     <Upload className="w-8 h-8 text-[#1a56db]" />
-                    <span className="font-semibold text-[#111318]">PDF বা ছবি আপলোড করতে চাপুন</span>
+                    <span className="font-semibold text-[#111318]">PDF বা ছবি আপলোড করতে চাপুন বা এখানে ছাড়ুন</span>
                     <span className="text-[13px] text-[#111318]/60">সর্বোচ্চ ১২ MB · NID, CV, অ্যাসাইনমেন্ট</span>
                   </>
                 )}

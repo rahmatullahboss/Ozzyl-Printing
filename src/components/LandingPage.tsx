@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Bell,
+  Bookmark,
   Check,
   ChevronDown,
   Download,
@@ -18,6 +19,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import { FAQ_ITEMS } from '../shared/catalog.ts';
 import { MONTHLY_RATE_PER_DEVICE, formatBdt, toBnDigits } from '../shared/mudronCore.ts';
+import { getSavedShops } from '../utils/customerStorage.ts';
 import { OzzylLogo } from './OzzylLogo.tsx';
 import type { PublicRoute } from './PublicHeader.tsx';
 
@@ -25,6 +27,7 @@ interface LandingPageProps {
   demoSlug: string;
   onStartTrial: () => void;
   onOpenCustomerDemo: () => void;
+  onOpenSavedShop: (slug: string) => void;
   onNavigate: (route: PublicRoute, sectionId?: string) => void;
 }
 
@@ -60,11 +63,13 @@ export function LandingPage({
   demoSlug,
   onStartTrial,
   onOpenCustomerDemo,
+  onOpenSavedShop,
   onNavigate,
 }: LandingPageProps) {
   const [wordIndex, setWordIndex] = useState(0);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [machineCount, setMachineCount] = useState(2);
+  const [savedShops] = useState(() => getSavedShops());
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -78,6 +83,29 @@ export function LandingPage({
 
   return (
     <div className="bg-[#f6f8f7] text-[#0f1f1b]">
+      {savedShops.length > 0 && (
+        <div className="bg-[#0f1f1b] text-white border-b border-white/10">
+          <div className="max-w-6xl mx-auto px-5 py-3 flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#6ee7b7] shrink-0">
+              <Bookmark className="w-4 h-4 fill-current" />
+              <span>সেভ করা দোকান (১ ক্লিকে প্রিন্ট):</span>
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {savedShops.map((s) => (
+                <button
+                  key={s.slug}
+                  type="button"
+                  onClick={() => onOpenSavedShop(s.slug)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-[#0d7a5f] text-[13px] font-semibold text-white transition-colors cursor-pointer"
+                >
+                  <span>{s.name}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
       {/* Hero Section (Restored structure with Ozzyl Printing emerald-pine theme) */}
       <section className="ozzyl-paper-grid relative border-b border-[#0f1f1b]/10 overflow-hidden">
         <RegistrationMark className="hidden lg:block absolute top-8 left-8" />
