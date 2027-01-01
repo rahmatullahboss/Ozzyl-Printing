@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Banknote,
   Check,
+  Download,
   Printer,
   RotateCcw,
   Search,
@@ -201,6 +202,53 @@ export function OrdersTab({
     }
   };
 
+  const handleExportCsv = () => {
+    const csvEscape = (v: string | number | undefined | null) => {
+      const s = String(v ?? '');
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const headers = [
+      'Token',
+      'Date',
+      'Customer',
+      'Phone',
+      'File',
+      'Pages',
+      'Copies',
+      'Color',
+      'Paper',
+      'PaymentMethod',
+      'PaymentStatus',
+      'TrxID',
+      'Status',
+      'AmountBDT',
+    ];
+    const rows = orders.map((o) => [
+      o.tokenNumber,
+      new Date(o.createdAt).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' }),
+      o.customerName,
+      o.customerPhone,
+      o.fileName,
+      o.selectedPagesCount,
+      o.copies,
+      o.colorMode,
+      o.paperSize,
+      o.paymentMethod,
+      o.paymentStatus,
+      o.bkashTrxId || '',
+      o.status,
+      o.totalPrice,
+    ]);
+    const csv = '\uFEFF' + [headers, ...rows].map((r) => r.map(csvEscape).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${shop.slug}-orders-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const statusText: Record<OrderStatus, string> = {
     pending: 'অপেক্ষমান',
     printing: 'প্রিন্ট হচ্ছে',
@@ -250,15 +298,26 @@ export function OrdersTab({
           </button>
         </div>
 
-        <button
-          type="button"
-          disabled={selectedIds.length === 0 || busy}
-          onClick={() => handlePrintSelected()}
-          className="inline-flex items-center gap-2 px-5 py-2.5 text-[14px] font-semibold text-white bg-[#1a56db] hover:bg-[#1342ab] disabled:opacity-45 rounded-md cursor-pointer transition-colors whitespace-nowrap"
-        >
-          <Printer className="w-4 h-4" />
-          <span>Print ({toBnDigits(selectedIds.length)})</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={orders.length === 0}
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[13px] font-semibold text-[#0f1f1b] bg-white border border-[#0f1f1b]/18 hover:bg-[#ecf7f3] disabled:opacity-45 rounded-md cursor-pointer transition-colors whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" />
+            <span>CSV রিপোর্ট</span>
+          </button>
+          <button
+            type="button"
+            disabled={selectedIds.length === 0 || busy}
+            onClick={() => handlePrintSelected()}
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-[14px] font-semibold text-white bg-[#1a56db] hover:bg-[#1342ab] disabled:opacity-45 rounded-md cursor-pointer transition-colors whitespace-nowrap"
+          >
+            <Printer className="w-4 h-4" />
+            <span>Print ({toBnDigits(selectedIds.length)})</span>
+          </button>
+        </div>
       </div>
 
       {notice && (

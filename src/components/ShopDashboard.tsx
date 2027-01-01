@@ -73,6 +73,7 @@ export function ShopDashboard({
     referralBalance: number;
     subscriptionStatus: SubscriptionStatus;
     subscriptionActive: boolean;
+    isTrialActive?: boolean;
     trialEndsAt: string;
     subscriptionEndsAt: string;
     invoices: BillingInvoice[];
@@ -104,6 +105,7 @@ export function ShopDashboard({
         referralBalance: billingRes.referralBalance,
         subscriptionStatus: billingRes.subscriptionStatus,
         subscriptionActive: billingRes.subscriptionActive,
+        isTrialActive: billingRes.isTrialActive,
         trialEndsAt: billingRes.trialEndsAt,
         subscriptionEndsAt: billingRes.subscriptionEndsAt,
         invoices: billingRes.invoices,
@@ -312,7 +314,7 @@ export function ShopDashboard({
             <div className="text-[#111318]/55 truncate font-mono text-[11px]">{shop.ownerEmail}</div>
           </div>
           <a
-            href={`https://wa.me/8801739416661?text=${encodeURIComponent(`আসসালামু আলাইকুম, Ozzyl Printing ড্যাশবোর্ড (${shop.name}) নিয়ে সাহায্য লাগবে।`)}`}
+            href={`https://wa.me/${(billing?.platformPayment?.supportWhatsapp || '8801739416661').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`আসসালামু আলাইকুম, Ozzyl Printing ড্যাশবোর্ড (${shop.name}) নিয়ে সাহায্য লাগবে।`)}`}
             target="_blank"
             rel="noopener noreferrer"
             className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md bg-[#ecf7f3] border border-[#0d7a5f]/25 text-[12px] font-semibold text-[#0d7a5f] hover:bg-[#d1fae5] transition-colors"
@@ -548,6 +550,7 @@ export function ShopDashboard({
               computers={computers}
               agentLogs={agentLogs}
               licensedDevices={billing?.licensedDevices ?? shop.licensedDevices}
+              isTrialActive={Boolean(billing?.isTrialActive)}
               subscriptionActive={effectiveSubActive}
               subscriptionStatus={effectiveSubStatus}
               activePairingCode={activePairingCode}

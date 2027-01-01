@@ -251,12 +251,12 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
                   {forgotResult.message}
                 </div>
                 <a
-                  href={`https://wa.me/${forgotResult.whatsapp}?text=${encodeURIComponent(`আসসালামু আলাইকুম, Ozzyl Printing পাসওয়ার্ড রিসেট করতে চাই। আমার ইমেইল/মোবাইল: ${forgotIdentifier}`)}`}
+                  href={`https://wa.me/${forgotResult.whatsapp.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`আসসালামু আলাইকুম, Ozzyl Printing পাসওয়ার্ড রিসেট করতে চাই। আমার ইমেইল/মোবাইল: ${forgotIdentifier}`)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full inline-flex items-center justify-center py-2.5 px-4 text-[14px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] rounded-lg transition-colors"
                 >
-                  WhatsApp সাপোর্টে মেসেজ দিন (01739-416661)
+                  WhatsApp সাপোর্টে মেসেজ দিন ({forgotResult.whatsapp.replace(/^88/, '')})
                 </a>
                 <button
                   type="button"

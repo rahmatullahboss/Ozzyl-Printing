@@ -201,6 +201,9 @@ export const api = {
       method: 'DELETE',
     }),
 
+  getPublicConfig: () =>
+    requestJson<{ supportWhatsapp: string }>('/api/public/config'),
+
   getBilling: (shopId: string) =>
     requestJson<{
       ratePerDevice: number;
@@ -209,6 +212,7 @@ export const api = {
       referralBalance: number;
       subscriptionStatus: 'active' | 'inactive' | 'expired';
       subscriptionActive: boolean;
+      isTrialActive?: boolean;
       trialEndsAt: string;
       subscriptionEndsAt: string;
       invoices: BillingInvoice[];

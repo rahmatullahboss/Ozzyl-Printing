@@ -93,7 +93,7 @@ export function BillingTab({
     if (!isDemoShop && trxIdInput.trim().length < 6) {
       setFeedback({
         tone: 'warning',
-        text: 'অনুগ্রহ করে 01739-416661 নম্বরে bKash/Nagad Send Money করার পর কমপক্ষে ৬ অক্ষরের TrxID দিন।',
+        text: `অনুগ্রহ করে ${activePayNumber} নম্বরে ${paymentMethod === 'nagad' ? 'নগদ' : 'বিকাশ'} Send Money করার পর কমপক্ষে ৬ অক্ষরের TrxID দিন।`,
       });
       return;
     }
@@ -201,7 +201,9 @@ export function BillingTab({
         <div className="bg-white border border-[#111318]/12 rounded-xl p-5">
           <div className="text-[13px] text-[#111318]/60">ডিভাইস লাইসেন্স</div>
           <div className="text-[20px] font-bold tabular-nums text-[#111318] mt-1">
-            {toBnDigits(licensedDevices)}টি ({toBnDigits(activePrinters)}টি চালু)
+            {isTrialActive
+              ? `আনলিমিটেড (${toBnDigits(activePrinters)}টি চালু)`
+              : `${toBnDigits(licensedDevices)}টি (${toBnDigits(activePrinters)}টি চালু)`}
           </div>
         </div>
         <div className="bg-white border border-[#111318]/12 rounded-xl p-5">
@@ -312,16 +314,15 @@ export function BillingTab({
 
             <div>
               <span className="block text-[14px] font-semibold text-[#111318] mb-2">পেমেন্ট মাধ্যম</span>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 {[
                   { id: 'bkash', label: 'বিকাশ' },
                   { id: 'nagad', label: 'নগদ' },
-                  { id: 'card', label: 'কার্ড' },
                 ].map((pm) => (
                   <button
                     key={pm.id}
                     type="button"
-                    onClick={() => setPaymentMethod(pm.id as 'bkash' | 'nagad' | 'card')}
+                    onClick={() => setPaymentMethod(pm.id as 'bkash' | 'nagad')}
                     className={`py-2 text-[14px] font-semibold rounded-md border cursor-pointer ${
                       paymentMethod === pm.id
                         ? 'bg-[#111318] border-[#111318] text-white'

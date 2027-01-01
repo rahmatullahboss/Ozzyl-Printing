@@ -28,6 +28,7 @@ interface DevicesTabProps {
   computers: AgentComputer[];
   agentLogs: AgentActivityLog[];
   licensedDevices: number;
+  isTrialActive?: boolean;
   subscriptionActive: boolean;
   subscriptionStatus: SubscriptionStatus;
   activePairingCode: PairingCode | null;
@@ -71,6 +72,7 @@ export function DevicesTab({
   computers,
   agentLogs,
   licensedDevices,
+  isTrialActive = false,
   subscriptionActive,
   subscriptionStatus,
   activePairingCode,
@@ -302,7 +304,9 @@ export function DevicesTab({
             অল-ইন-ওয়ান Windows সফটওয়্যার — একবার ইনস্টল করলেই ভেতরে সম্পূর্ণ ড্যাশবোর্ড + ব্যাকগ্রাউন্ড অটো-প্রিন্ট ইঞ্জিন একসাথে চলবে। উইন্ডো বন্ধ করলে সিস্টেম ট্রেতে চালু থাকবে।
           </p>
           <div className="text-[13px] font-semibold tabular-nums text-[#0d7a5f] pt-0.5">
-            {toBnDigits(licensedDevices)}টির মধ্যে {toBnDigits(activePrintersCount)}টি প্রিন্টার চালু · {formatBdt(MONTHLY_RATE_PER_DEVICE)}/মাস
+            {isTrialActive
+              ? `ফ্রি ট্রায়াল: আনলিমিটেড প্রিন্টার (${toBnDigits(activePrintersCount)}টি চালু) · ট্রায়াল শেষে ${formatBdt(MONTHLY_RATE_PER_DEVICE)}/মাস`
+              : `${toBnDigits(licensedDevices)}টির মধ্যে ${toBnDigits(activePrintersCount)}টি প্রিন্টার চালু · ${formatBdt(MONTHLY_RATE_PER_DEVICE)}/মাস`}
           </div>
         </div>
 

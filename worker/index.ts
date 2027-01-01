@@ -81,6 +81,50 @@ const DEFAULT_PLATFORM_SETTINGS = {
     'উপরের নম্বরে Send Money করার পর সঠিক TrxID নিচে লিখে রিকোয়েস্ট পাঠান। অ্যাডমিন যাচাই করে অনুমোদন করলে আপনার প্ল্যান চালু হয়ে যাবে।',
 };
 
+const RATE_LIMIT_BUCKETS = new Map<string, number[]>();
+
+function checkRateLimit(req: Request, bucket: string, maxRequests: number, windowMs: number): Response | null {
+  const ip =
+    req.headers.get('cf-connecting-ip') ||
+    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    'unknown';
+  if (ip === 'unknown') return null; // skip in unit test mocks without IP header
+  const key = `${bucket}:${ip}`;
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  const timestamps = (RATE_LIMIT_BUCKETS.get(key) ?? []).filter((t) => t > cutoff);
+  if (timestamps.length >= maxRequests) {
+    const retryAfterSec = Math.max(1, Math.ceil((timestamps[0] + windowMs - now) / 1000));
+    return json(
+      { error: 'অতিরিক্ত অনুরোধ পাঠানো হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।' },
+      429,
+      { 'Retry-After': String(retryAfterSec) },
+    );
+  }
+  timestamps.push(now);
+  RATE_LIMIT_BUCKETS.set(key, timestamps);
+  if (RATE_LIMIT_BUCKETS.size > 4000) {
+    for (const [k, list] of RATE_LIMIT_BUCKETS) {
+      if (list.length === 0 || list[list.length - 1] <= cutoff) {
+        RATE_LIMIT_BUCKETS.delete(k);
+      }
+    }
+  }
+  return null;
+}
+
+async function isShopInActiveTrial(db: WorkerEnv['DB'], shop: Shop): Promise<boolean> {
+  const access = evaluateSubscriptionAccess(shop);
+  if (!access.active) return false;
+  const trialEndMs = new Date(shop.trialEndsAt).getTime();
+  if (!Number.isFinite(trialEndMs) || trialEndMs <= Date.now()) return false;
+  const paidRow = await db
+    .prepare("SELECT COUNT(*) AS cnt FROM invoices WHERE shop_id = ? AND status = 'paid'")
+    .bind(shop.id)
+    .first<{ cnt: number }>();
+  return Number(paidRow?.cnt ?? 0) === 0;
+}
+
 function buildAdminCookie(req: Request, value: string, maxAgeSeconds: number): string {
   const isHttps = new URL(req.url).protocol === 'https:';
   const secure = isHttps ? '; Secure' : '';
@@ -470,7 +514,20 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
   }
 
   // === Auth: Login / Register / Logout / Me ===
+  if (method === 'GET' && path === '/api/public/config') {
+    const settings = await getPlatformPaymentSettings(env);
+    return json(
+      {
+        supportWhatsapp: settings.supportWhatsapp,
+      },
+      200,
+      { 'Cache-Control': 'public, max-age=60' },
+    );
+  }
+
   if (method === 'POST' && path === '/api/auth/login') {
+    const rl = checkRateLimit(req, 'auth_login', 20, 15 * 60_000);
+    if (rl) return rl;
     const body = await readJson<{
       email?: string;
       password?: string;
@@ -614,12 +671,17 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
   }
 
   if (method === 'POST' && path === '/api/auth/forgot-password') {
+    const rl = checkRateLimit(req, 'forgot_pw', 6, 15 * 60_000);
+    if (rl) return rl;
     const body = await readJson<{ identifier?: string }>(req);
     const identifier = body.identifier?.trim() ?? '';
     if (!identifier) {
       return json({ error: 'আপনার ইমেইল বা মোবাইল নম্বর দিন।' }, 400);
     }
-    const shopRow = await getShopRowByIdentifier(env.DB, identifier);
+    const [shopRow, platformSettings] = await Promise.all([
+      getShopRowByIdentifier(env.DB, identifier),
+      getPlatformPaymentSettings(env),
+    ]);
     if (shopRow) {
       await appendAgentLogD1(env.DB, {
         shopId: shopRow.id,
@@ -630,7 +692,7 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
     }
     return json({
       ok: true,
-      supportWhatsapp: env.SUPPORT_WHATSAPP || '8801739416661',
+      supportWhatsapp: platformSettings.supportWhatsapp,
       message:
         'আপনার রিসেট অনুরোধ নথিভুক্ত হয়েছে। দ্রুত অ্যাকাউন্ট যাচাই ও নতুন পাসওয়ার্ড পেতে নিচের WhatsApp বাটনে আমাদের সাপোর্টে মেসেজ দিন।',
     });
@@ -638,6 +700,8 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
 
   // === Super Admin Panel Endpoints ===
   if (method === 'POST' && path === '/api/admin/login') {
+    const rl = checkRateLimit(req, 'admin_login', 10, 15 * 60_000);
+    if (rl) return rl;
     if (!env.ADMIN_SECRET) {
       return json({ error: 'ADMIN_SECRET কনফিগার করা হয়নি।' }, 503);
     }
@@ -1011,6 +1075,8 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
 
   const createOrderMatch = path.match(/^\/api\/shops\/([^/]+)\/orders$/);
   if (method === 'POST' && createOrderMatch) {
+    const rl = checkRateLimit(req, 'create_order', 30, 10 * 60_000);
+    if (rl) return rl;
     const slug = decodeURIComponent(createOrderMatch[1]);
     const shopRow = await getShopRowBySlug(env.DB, slug);
     if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
@@ -1559,18 +1625,21 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
 
     if (typeof body.enabled === 'boolean') {
       if (body.enabled && !enabled) {
-        const access = evaluateSubscriptionAccess(mapShopRow(shopRow));
+        const shopModel = mapShopRow(shopRow);
+        const access = evaluateSubscriptionAccess(shopModel);
         if (!access.active) return json({ error: access.reason, code: 'SUBSCRIPTION_REQUIRED' }, 402);
+        const inTrial = await isShopInActiveTrial(env.DB, shopModel);
         const countRes = await env.DB.prepare(
           'SELECT COUNT(*) AS cnt FROM printers WHERE shop_id = ? AND enabled = 1',
         )
           .bind(shopId)
           .first<{ cnt: number }>();
         const activeCount = Number(countRes?.cnt ?? 0);
-        if (activeCount >= shopRow.licensed_devices) {
+        const maxAllowed = inTrial ? 200 : shopRow.licensed_devices;
+        if (activeCount >= maxAllowed) {
           return json(
             {
-              error: `আপনার প্ল্যানে সর্বোচ্চ ${shopRow.licensed_devices}টি প্রিন্টার চালু করা যাবে। আরও প্রিন্টার চালু করতে বিল ও পেমেন্ট পেজ থেকে ডিভাইস লাইসেন্স বাড়ান।`,
+              error: `আপনার প্ল্যানে সর্বোচ্চ ${maxAllowed}টি প্রিন্টার চালু করা যাবে। আরও প্রিন্টার চালু করতে বিল ও পেমেন্ট পেজ থেকে ডিভাইস লাইসেন্স বাড়ান।`,
               code: 'DEVICE_LIMIT_REACHED',
             },
             402,
@@ -1639,12 +1708,13 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
 
     const hostname = body.hostname?.trim() || `SHOP-PC-${Math.floor(10 + Math.random() * 89)}`;
     const discovered = Array.isArray(body.printers) ? normalizeDiscoveredPrinters(body.printers) : [];
+    const inTrial = await isShopInActiveTrial(env.DB, mapShopRow(shopRow));
     const activeCountRes = await env.DB.prepare(
       'SELECT COUNT(*) AS cnt FROM printers WHERE shop_id = ? AND enabled = 1',
     )
       .bind(shopRow.id)
       .first<{ cnt: number }>();
-    const canAutoEnableFirst = Number(activeCountRes?.cnt ?? 0) < shopRow.licensed_devices;
+    const canAutoEnableFirst = inTrial || Number(activeCountRes?.cnt ?? 0) < shopRow.licensed_devices;
 
     const printers =
       discovered.length > 0
@@ -2040,6 +2110,11 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       getPlatformPaymentSettings(env),
     ]);
     const access = evaluateSubscriptionAccess(shop);
+    const mappedInvoices = invRes.results.map(mapInvoiceRow);
+    const isTrialActive =
+      access.active &&
+      !mappedInvoices.some((inv) => inv.status === 'paid') &&
+      new Date(shop.trialEndsAt).getTime() > Date.now();
     return json({
       ratePerDevice: MONTHLY_RATE_PER_DEVICE,
       licensedDevices: shop.licensedDevices,
@@ -2047,9 +2122,10 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       referralBalance: shop.referralBalance,
       subscriptionStatus: access.status,
       subscriptionActive: access.active,
+      isTrialActive,
       trialEndsAt: shop.trialEndsAt,
       subscriptionEndsAt: shop.subscriptionEndsAt,
-      invoices: invRes.results.map(mapInvoiceRow),
+      invoices: mappedInvoices,
       platformPayment,
     });
   }
