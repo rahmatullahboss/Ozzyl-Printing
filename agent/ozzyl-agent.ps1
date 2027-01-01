@@ -16,7 +16,7 @@ if ([string]::IsNullOrWhiteSpace($ServerUrl) -or $ServerUrl -match '^__[A-Z_]+__
 }
 $ServerUrl = $ServerUrl.TrimEnd("/")
 
-$AgentVersion = "1.1.0"
+$AgentVersion = "1.1.1"
 $DataDir = Join-Path $env:APPDATA "OzzylPrintAgent"
 $TempJobDir = Join-Path $env:TEMP "OzzylPrintJobs"
 $ConfigPath = Join-Path $DataDir "config.json"
@@ -28,6 +28,16 @@ $SumatraDownloadUrl = "https://www.sumatrapdfreader.org/dl/rel/3.5.2/SumatraPDF-
 
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 New-Item -ItemType Directory -Force -Path $TempJobDir | Out-Null
+
+# Enforce single instance via named Windows Mutex so two copies can never double-print the same job
+$script:SingleInstanceMutex = $null
+try {
+  $createdNew = $false
+  $script:SingleInstanceMutex = New-Object System.Threading.Mutex($true, "Local\OzzylPrintAgent_SingleInstance", [ref]$createdNew)
+  if (-not $createdNew) {
+    exit 0
+  }
+} catch {}
 
 # Silent file logger — NEVER uses Write-Host / Write-Warning in GUI mode
 # because ps2exe -noConsole converts Write-Host / Write-Warning into blocking OK popups.
@@ -363,6 +373,7 @@ $headers = @{
 
 Write-AgentLog "Ozzyl Printing Agent v$AgentVersion running silently for $($config.hostname) -> $ServerUrl"
 $lastHeartbeat = [DateTime]::MinValue
+$processedJobs = @{}
 
 while ($true) {
   try {
@@ -380,6 +391,10 @@ while ($true) {
     if ($tray) { $tray.Text = "Ozzyl Printing Agent (অনলাইন) — $($config.hostname)" }
 
     foreach ($job in $resp.jobs) {
+      if ($processedJobs.ContainsKey($job.id)) {
+        continue
+      }
+      $processedJobs[$job.id] = $true
       $safeExt = [System.IO.Path]::GetExtension($job.fileName)
       if ([string]::IsNullOrWhiteSpace($safeExt)) { $safeExt = ".pdf" }
       $localPath = Join-Path $TempJobDir "token-$($job.tokenNumber)-$($job.id)$safeExt"
