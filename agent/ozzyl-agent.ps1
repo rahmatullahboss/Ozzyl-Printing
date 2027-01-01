@@ -16,7 +16,7 @@ if ([string]::IsNullOrWhiteSpace($ServerUrl) -or $ServerUrl -match '^__[A-Z_]+__
 }
 $ServerUrl = $ServerUrl.TrimEnd("/")
 
-$AgentVersion = "1.1.1"
+$AgentVersion = "1.1.2"
 $DataDir = Join-Path $env:APPDATA "OzzylPrintAgent"
 $TempJobDir = Join-Path $env:TEMP "OzzylPrintJobs"
 $ConfigPath = Join-Path $DataDir "config.json"
@@ -227,12 +227,13 @@ function Save-Config($Cfg) {
 }
 
 function Wait-WithEvents([int]$Seconds) {
-  $ticks = [Math]::Max(1, $Seconds * 4)
+  $ticks = [Math]::Max(1, $Seconds * 10)
   for ($i = 0; $i -lt $ticks; $i++) {
+    if ($script:ShouldExit) { break }
     if (-not $Headless) {
       try { [System.Windows.Forms.Application]::DoEvents() } catch {}
     }
-    Start-Sleep -Milliseconds 250
+    Start-Sleep -Milliseconds 100
   }
 }
 
@@ -343,6 +344,7 @@ if (-not $config -or -not $config.agentToken) {
 $hasSumatra = Ensure-SumatraPdf
 $script:LastPrintText = "কোনো প্রিন্ট এখনো হয়নি"
 
+$script:ShouldExit = $false
 $tray = $null
 if (-not $Headless) {
   try {
@@ -350,18 +352,35 @@ if (-not $Headless) {
     Add-Type -AssemblyName System.Drawing
     $tray = New-Object System.Windows.Forms.NotifyIcon
     $tray.Icon = [System.Drawing.SystemIcons]::Application
-    $tray.Text = "Ozzyl Printing Agent — $($config.hostname)"
+    $tray.Text = "Ozzyl Printing Agent v$AgentVersion — $($config.hostname)"
     $tray.Visible = $true
 
     $menu = New-Object System.Windows.Forms.ContextMenuStrip
-    $menu.Items.Add("দোকান: $($config.hostname)") | Out-Null
-    $menu.Items.Add("ইঞ্জিন: " + ($(if ($hasSumatra) { "SumatraPDF প্রস্তুত" } else { "SumatraPDF নেই" }))) | Out-Null
-    $menu.Items.Add("লগ দেখুন", $null, {
+    $infoItem = New-Object System.Windows.Forms.ToolStripMenuItem("দোকান: $($config.hostname) (v$AgentVersion)")
+    $infoItem.Enabled = $false
+    $engineItem = New-Object System.Windows.Forms.ToolStripMenuItem("ইঞ্জিন: " + ($(if ($hasSumatra) { "SumatraPDF প্রস্তুত" } else { "SumatraPDF নেই" })))
+    $engineItem.Enabled = $false
+
+    $logItem = New-Object System.Windows.Forms.ToolStripMenuItem("লগ দেখুন")
+    $logItem.Add_Click({
       if (Test-Path -LiteralPath $LogPath) {
         Start-Process -FilePath "notepad.exe" -ArgumentList "`"$LogPath`""
       }
-    }) | Out-Null
-    $menu.Items.Add("বন্ধ করুন", $null, { $tray.Visible = $false; [Environment]::Exit(0) }) | Out-Null
+    })
+
+    $exitItem = New-Object System.Windows.Forms.ToolStripMenuItem("বন্ধ করুন")
+    $exitItem.Add_Click({
+      $script:ShouldExit = $true
+      try { $tray.Visible = $false; $tray.Dispose() } catch {}
+      try { if ($script:SingleInstanceMutex) { $script:SingleInstanceMutex.ReleaseMutex(); $script:SingleInstanceMutex.Dispose() } } catch {}
+      [Environment]::Exit(0)
+    })
+
+    $menu.Items.Add($infoItem) | Out-Null
+    $menu.Items.Add($engineItem) | Out-Null
+    $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
+    $menu.Items.Add($logItem) | Out-Null
+    $menu.Items.Add($exitItem) | Out-Null
     $tray.ContextMenuStrip = $menu
   } catch {}
 }
@@ -375,7 +394,7 @@ Write-AgentLog "Ozzyl Printing Agent v$AgentVersion running silently for $($conf
 $lastHeartbeat = [DateTime]::MinValue
 $processedJobs = @{}
 
-while ($true) {
+while (-not $script:ShouldExit) {
   try {
     if (((Get-Date) - $lastHeartbeat).TotalSeconds -ge 20) {
       $hbBody = @{
