@@ -125,10 +125,10 @@ export const api = {
       { method: 'POST', body: JSON.stringify(payload) },
     ),
 
-  printBatch: (orderIds: string[]) =>
-    requestJson<{ startedCount: number; startedIds: string[] }>('/api/orders/print-batch', {
+  printBatch: (orderIds: string[], target?: { computerId?: string; printerId?: string }) =>
+    requestJson<{ startedCount: number; startedIds: string[]; error?: string }>('/api/orders/print-batch', {
       method: 'POST',
-      body: JSON.stringify({ orderIds }),
+      body: JSON.stringify({ orderIds, ...target }),
     }),
 
   markOrderPaid: (orderId: string) =>
@@ -136,8 +136,11 @@ export const api = {
       method: 'POST',
     }),
 
-  retryOrder: (orderId: string) =>
-    requestJson<{ ok: boolean }>(`/api/orders/${orderId}/retry`, { method: 'POST' }),
+  retryOrder: (orderId: string, target?: { computerId?: string; printerId?: string }) =>
+    requestJson<{ ok: boolean; printerName?: string }>(`/api/orders/${orderId}/retry`, {
+      method: 'POST',
+      body: JSON.stringify(target ?? {}),
+    }),
 
   failOrder: (orderId: string) =>
     requestJson<{ order: PrintOrder; summary: DashboardSummary }>(`/api/orders/${orderId}/fail`, {

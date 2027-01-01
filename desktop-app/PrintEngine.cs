@@ -371,10 +371,11 @@ internal sealed class PrintEngine : IDisposable
                     {
                         if (ct.IsCancellationRequested) break;
                         if (string.IsNullOrWhiteSpace(job.Id)) continue;
-                        if (_processedJobs.ContainsKey(job.Id)) continue;
-                        _processedJobs[job.Id] = DateTime.UtcNow;
+                        var jobKey = $"{job.Id}::{(job.PrinterName ?? "").Trim()}";
+                        if (_processedJobs.ContainsKey(jobKey)) continue;
+                        _processedJobs[jobKey] = DateTime.UtcNow;
 
-                        await ProcessJobAsync(cfg, job, ct);
+                        await ProcessJobAsync(cfg, job, jobKey, ct);
                     }
                 }
 
@@ -410,7 +411,7 @@ internal sealed class PrintEngine : IDisposable
         }
     }
 
-    private async Task ProcessJobAsync(AgentConfig cfg, PrintJob job, CancellationToken ct)
+    private async Task ProcessJobAsync(AgentConfig cfg, PrintJob job, string jobKey, CancellationToken ct)
     {
         var ext = Path.GetExtension(job.FileName);
         if (string.IsNullOrWhiteSpace(ext)) ext = ".pdf";
@@ -475,7 +476,7 @@ internal sealed class PrintEngine : IDisposable
             // Allow immediate retry from the Dashboard once the server has marked this job failed
             if (reportedFailure)
             {
-                _processedJobs.Remove(job.Id);
+                _processedJobs.Remove(jobKey);
             }
             UpdateStatus(ConnectionState.Online, "অনলাইন", $"Ozzyl Printing v{AppPaths.AgentVersion} (অনলাইন)");
         }

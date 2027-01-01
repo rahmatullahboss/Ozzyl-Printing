@@ -224,49 +224,144 @@ function buildOrderPrintCommand(order: PrintOrder): string {
   });
 }
 
-async function dispatchOrderPrint(env: WorkerEnv, orderId: string): Promise<boolean> {
+interface DispatchOverride {
+  computerId?: string;
+  printerId?: string;
+  allowReassignPrinting?: boolean;
+}
+
+interface DispatchResult {
+  ok: boolean;
+  error?: string;
+  printerName?: string;
+}
+
+async function dispatchOrderPrint(
+  env: WorkerEnv,
+  orderId: string,
+  override?: DispatchOverride,
+): Promise<DispatchResult> {
   const orderRow = await getOrderRowById(env.DB, orderId);
-  if (!orderRow) return false;
+  if (!orderRow) return { ok: false, error: 'অর্ডার পাওয়া যায়নি।' };
   const order = mapOrderRow(orderRow);
-  if (order.status !== 'pending' && order.status !== 'failed') return false;
+  const canDispatch =
+    order.status === 'pending' ||
+    order.status === 'failed' ||
+    (override?.allowReassignPrinting && order.status === 'printing');
+  if (!canDispatch) {
+    return { ok: false, error: 'এই অর্ডারটি পুনরায় প্রিন্ট করার অবস্থায় নেই।' };
+  }
+  if (order.fileDeleted || !order.fileAvailable) {
+    return { ok: false, error: 'এই অর্ডারের ফাইলটি ইতিমধ্যেই মুছে ফেলা হয়েছে।' };
+  }
 
   const shopRow = await getShopRowById(env.DB, order.shopId);
-  if (!shopRow) return false;
+  if (!shopRow) return { ok: false, error: 'দোকান পাওয়া যায়নি।' };
   const access = evaluateSubscriptionAccess(mapShopRow(shopRow));
-  if (!access.active) return false;
+  if (!access.active) return { ok: false, error: access.reason };
 
   const computers = await getComputersForShop(env.DB, order.shopId);
   const orders = await getOrdersForShop(env.DB, order.shopId);
-  const route = selectOptimalPrinter(
-    { colorMode: order.colorMode, paperSize: order.paperSize, printSide: order.printSide },
-    computers,
-    orders,
-  );
-  if (!route) return false;
 
-  const comp = computers.find((c) => c.id === route.computerId);
+  let targetComputerId: string | null = null;
+  let targetPrinterId: string | null = null;
+  let targetPrinterName: string | null = null;
+
+  if (override?.printerId) {
+    let matchedComp: (typeof computers)[number] | undefined;
+    let matchedPrinter: (typeof computers)[number]['printers'][number] | undefined;
+    for (const c of computers) {
+      if (override.computerId && c.id !== override.computerId) continue;
+      const p = c.printers.find((pr) => pr.id === override.printerId);
+      if (p) {
+        matchedComp = c;
+        matchedPrinter = p;
+        break;
+      }
+    }
+    if (!matchedComp || !matchedPrinter) {
+      return { ok: false, error: 'নির্বাচিত প্রিন্টারটি খুঁজে পাওয়া যায়নি।' };
+    }
+    if (!matchedPrinter.enabled) {
+      return { ok: false, error: 'নির্বাচিত প্রিন্টারটি বর্তমানে বন্ধ (Disabled) আছে।' };
+    }
+    if (!matchedComp.online) {
+      return {
+        ok: false,
+        error: `${matchedPrinter.name} (${matchedComp.hostname}) বর্তমানে অফলাইন আছে। অন্য অনলাইন প্রিন্টার বেছে নিন।`,
+      };
+    }
+    targetComputerId = matchedComp.id;
+    targetPrinterId = matchedPrinter.id;
+    targetPrinterName = matchedPrinter.name;
+  } else {
+    let route = null;
+    if (order.status === 'failed' && order.assignedPrinterId) {
+      const altComputers = computers.map((c) => ({
+        ...c,
+        printers: c.printers.filter((p) => p.id !== order.assignedPrinterId),
+      }));
+      route = selectOptimalPrinter(
+        { colorMode: order.colorMode, paperSize: order.paperSize, printSide: order.printSide },
+        altComputers,
+        orders,
+      );
+    }
+    if (!route) {
+      route = selectOptimalPrinter(
+        { colorMode: order.colorMode, paperSize: order.paperSize, printSide: order.printSide },
+        computers,
+        orders,
+      );
+    }
+    if (!route) {
+      return {
+        ok: false,
+        error: 'কোনো অনলাইন সক্রিয় প্রিন্টার পাওয়া যায়নি। অনুগ্রহ করে প্রিন্টার ও এজেন্ট চালু আছে কিনা দেখুন।',
+      };
+    }
+    targetComputerId = route.computerId;
+    targetPrinterId = route.printerId;
+    targetPrinterName = route.printerName;
+  }
+
+  const comp = computers.find((c) => c.id === targetComputerId);
+  const previousPrinterId = order.assignedPrinterId;
+  const isReassigned = Boolean(previousPrinterId && previousPrinterId !== targetPrinterId);
   const now = new Date().toISOString();
-  order.assignedComputerId = route.computerId;
-  order.assignedPrinterId = route.printerId;
-  order.assignedPrinterName = route.printerName;
+  order.assignedComputerId = targetComputerId;
+  order.assignedPrinterId = targetPrinterId;
+  order.assignedPrinterName = targetPrinterName;
   const printCmd = buildOrderPrintCommand(order);
 
-  await env.DB.batch([
+  const stmts = [
     env.DB.prepare(
       'UPDATE orders SET status = ?, assigned_computer_id = ?, assigned_printer_id = ?, assigned_printer_name = ?, print_command = ?, printed_at = ?, error_message = NULL WHERE id = ?',
-    ).bind('printing', route.computerId, route.printerId, route.printerName, printCmd, now, order.id),
-    env.DB.prepare('UPDATE printers SET status = ? WHERE id = ?').bind('busy', route.printerId),
-  ]);
+    ).bind('printing', targetComputerId, targetPrinterId, targetPrinterName, printCmd, now, order.id),
+    env.DB.prepare('UPDATE printers SET status = ? WHERE id = ?').bind('busy', targetPrinterId),
+  ];
+  if (isReassigned && previousPrinterId) {
+    stmts.push(
+      env.DB.prepare('UPDATE printers SET status = ? WHERE id = ? AND status = ?').bind(
+        'ready',
+        previousPrinterId,
+        'busy',
+      ),
+    );
+  }
+  await env.DB.batch(stmts);
 
   await appendAgentLogD1(env.DB, {
     shopId: order.shopId,
-    computerId: route.computerId,
+    computerId: targetComputerId,
     hostname: comp?.hostname ?? 'AGENT-PC',
     level: 'info',
-    message: `টোকেন #${order.tokenNumber} (${order.fileName}) প্রিন্ট কিউতে পাঠানো হয়েছে → ${route.printerName}।`,
+    message: isReassigned
+      ? `টোকেন #${order.tokenNumber} (${order.fileName}) প্রিন্টার পরিবর্তন করে পাঠানো হয়েছে → ${targetPrinterName}।`
+      : `টোকেন #${order.tokenNumber} (${order.fileName}) প্রিন্ট কিউতে পাঠানো হয়েছে → ${targetPrinterName}।`,
   });
 
-  return true;
+  return { ok: true, printerName: targetPrinterName };
 }
 
 async function fetchAgentAssetText(req: Request, env: WorkerEnv, fileName: string): Promise<string | null> {
@@ -918,7 +1013,11 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
     const sessionShopId = await getSessionShopId(req, env);
     if (!sessionShopId) return json({ error: 'অনুগ্রহ করে আগে ড্যাশবোর্ডে লগইন করুন।' }, 401);
 
-    const { orderIds } = await readJson<{ orderIds?: string[] }>(req);
+    const { orderIds, computerId, printerId } = await readJson<{
+      orderIds?: string[];
+      computerId?: string;
+      printerId?: string;
+    }>(req);
     if (!Array.isArray(orderIds) || orderIds.length === 0) {
       return json({ error: 'কমপক্ষে একটি অর্ডার নির্বাচন করুন।' }, 400);
     }
@@ -931,12 +1030,17 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
     }
 
     const startedIds: string[] = [];
+    let lastError: string | undefined;
     for (const id of orderIds) {
       const row = await getOrderRowById(env.DB, id);
       if (row && row.shop_id === sessionShopId && (row.status === 'pending' || row.status === 'failed')) {
-        const ok = await dispatchOrderPrint(env, row.id);
-        if (ok) startedIds.push(row.id);
+        const res = await dispatchOrderPrint(env, row.id, { computerId, printerId });
+        if (res.ok) startedIds.push(row.id);
+        else if (res.error) lastError = res.error;
       }
+    }
+    if (startedIds.length === 0 && lastError) {
+      return json({ error: lastError, startedCount: 0, startedIds: [] }, 409);
     }
     return json({ startedCount: startedIds.length, startedIds });
   }
@@ -953,11 +1057,19 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
     if (action === 'mark-paid') {
       await env.DB.prepare('UPDATE orders SET payment_status = ? WHERE id = ?').bind('paid', orderId).run();
     } else if (action === 'retry') {
+      const body = await readJson<{ computerId?: string; printerId?: string }>(req);
       const shopRow = await getShopRowById(env.DB, orderRow.shop_id);
       const access = shopRow ? evaluateSubscriptionAccess(mapShopRow(shopRow)) : { active: false, reason: 'অ্যাক্সেস নেই।' };
       if (!access.active) return json({ error: access.reason, code: 'SUBSCRIPTION_REQUIRED' }, 402);
-      await dispatchOrderPrint(env, orderId);
-      return json({ ok: true });
+      const result = await dispatchOrderPrint(env, orderId, {
+        computerId: body.computerId,
+        printerId: body.printerId,
+        allowReassignPrinting: true,
+      });
+      if (!result.ok) {
+        return json({ error: result.error || 'পুনরায় প্রিন্ট শুরু করা যায়নি।' }, 409);
+      }
+      return json({ ok: true, printerName: result.printerName });
     } else if (action === 'fail') {
       await env.DB.prepare('UPDATE orders SET status = ?, error_message = ? WHERE id = ?')
         .bind('failed', 'কাগজ আটকে গেছে বা প্রিন্টার সাড়া দেয়নি।', orderId)

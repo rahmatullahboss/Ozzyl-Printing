@@ -48,6 +48,42 @@ export function OrdersTab({
   const [expandedCmdId, setExpandedCmdId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [noticeError, setNoticeError] = useState(false);
+  const [printerOverrides, setPrinterOverrides] = useState<Record<string, string>>({});
+
+  const printerChoices = computers
+    .flatMap((pc) =>
+      pc.printers
+        .filter((p) => p.enabled)
+        .map((p) => ({
+          key: `${pc.id}::${p.id}`,
+          computerId: pc.id,
+          printerId: p.id,
+          printerName: p.name,
+          hostname: pc.hostname,
+          online: pc.online && p.status !== 'offline',
+          isJam: p.status === 'paper_jam',
+          isDemo: pc.isDemo,
+        })),
+    )
+    .sort((a, b) => Number(b.online && !b.isJam) - Number(a.online && !a.isJam));
+
+  const getSelectedTarget = (order: PrintOrder): { computerId?: string; printerId?: string } | undefined => {
+    const picked = printerOverrides[order.id];
+    if (picked) {
+      const [computerId, printerId] = picked.split('::');
+      if (computerId && printerId) return { computerId, printerId };
+    }
+    if (order.assignedComputerId && order.assignedPrinterId) {
+      const current = printerChoices.find(
+        (c) => c.computerId === order.assignedComputerId && c.printerId === order.assignedPrinterId,
+      );
+      if (current && current.online && !current.isJam) {
+        return { computerId: current.computerId, printerId: current.printerId };
+      }
+    }
+    return undefined;
+  };
 
   const getOrderCommand = (order: PrintOrder): string | null => {
     if (order.printCommand) return order.printCommand;
@@ -91,17 +127,19 @@ export function OrdersTab({
     setSelectedIds(allSelected ? [] : allIds);
   };
 
-  const handlePrintSelected = async (ids?: string[]) => {
+  const handlePrintSelected = async (ids?: string[], target?: { computerId?: string; printerId?: string }) => {
     const targetIds = ids ?? selectedIds;
     if (targetIds.length === 0) return;
     setBusy(true);
     setNotice('');
+    setNoticeError(false);
     try {
-      const res = await api.printBatch(targetIds);
+      const res = await api.printBatch(targetIds, target);
       setSelectedIds([]);
       setNotice(`${toBnDigits(res.startedCount)}টি অর্ডার প্রিন্টারে পাঠানো হয়েছে। প্রিন্ট শেষে ফাইল নিজে থেকে মুছে যাবে।`);
       onRefresh();
     } catch (err) {
+      setNoticeError(true);
       setNotice(err instanceof Error ? err.message : 'প্রিন্ট শুরু করা যায়নি।');
     } finally {
       setBusy(false);
@@ -110,42 +148,55 @@ export function OrdersTab({
 
   const handleMarkPaid = async (orderId: string) => {
     setNotice('');
+    setNoticeError(false);
     try {
       await api.markOrderPaid(orderId);
       onRefresh();
     } catch (err) {
+      setNoticeError(true);
       setNotice(err instanceof Error ? err.message : 'পেমেন্ট আপডেট করা যায়নি।');
     }
   };
 
-  const handleRetry = async (orderId: string) => {
+  const handleRetry = async (order: PrintOrder) => {
     setNotice('');
+    setNoticeError(false);
+    const target = getSelectedTarget(order);
     try {
-      await api.retryOrder(orderId);
-      setNotice('অর্ডারটি পুনরায় প্রিন্টারে পাঠানো হয়েছে।');
+      const res = await api.retryOrder(order.id, target);
+      setNotice(
+        res.printerName
+          ? `অর্ডারটি ${res.printerName} প্রিন্টারে পাঠানো হয়েছে।`
+          : 'অর্ডারটি পুনরায় প্রিন্টারে পাঠানো হয়েছে।',
+      );
       onRefresh();
     } catch (err) {
+      setNoticeError(true);
       setNotice(err instanceof Error ? err.message : 'পুনরায় প্রিন্ট শুরু করা যায়নি।');
     }
   };
 
   const handleSimulateJam = async (orderId: string) => {
     setNotice('');
+    setNoticeError(false);
     try {
       await api.failOrder(orderId);
       onRefresh();
     } catch (err) {
+      setNoticeError(true);
       setNotice(err instanceof Error ? err.message : 'স্ট্যাটাস পরিবর্তন করা যায়নি।');
     }
   };
 
   const handleCancel = async (orderId: string) => {
     setNotice('');
+    setNoticeError(false);
     try {
       await api.cancelOrder(orderId);
       setNotice('অর্ডারটি বাতিল করে ফাইল মুছে ফেলা হয়েছে।');
       onRefresh();
     } catch (err) {
+      setNoticeError(true);
       setNotice(err instanceof Error ? err.message : 'অর্ডার বাতিল করা যায়নি।');
     }
   };
@@ -211,7 +262,13 @@ export function OrdersTab({
       </div>
 
       {notice && (
-        <div className="p-3.5 rounded-lg bg-[#ecfeff] border border-[#06b6d4]/40 text-[14px] font-medium text-[#111318]">
+        <div
+          className={`p-3.5 rounded-lg text-[14px] font-medium ${
+            noticeError
+              ? 'bg-[#fef2f2] border border-[#dc2626]/40 text-[#991b1b]'
+              : 'bg-[#ecfeff] border border-[#06b6d4]/40 text-[#111318]'
+          }`}
+        >
           {notice}
         </div>
       )}
@@ -365,11 +422,61 @@ export function OrdersTab({
                           </div>
                         )}
                       </td>
-                      <td className="py-3.5 px-3 align-top text-[13px] font-medium text-[#111318]/80 whitespace-nowrap">
-                        <div>{order.assignedPrinterName || 'বরাদ্দ হয়নি'}</div>
-                        {assignedPc && (
-                          <div className="text-[11px] text-[#111318]/50 font-normal mt-0.5">
-                            {assignedPc.isDemo ? 'ডেমো PC' : 'আসল এজেন্ট'}
+                      <td className="py-3.5 px-3 align-top text-[13px] font-medium text-[#111318]/80">
+                        {(order.status === 'pending' || order.status === 'failed' || order.status === 'printing') &&
+                        !order.fileDeleted &&
+                        printerChoices.length > 0 ? (
+                          <div className="space-y-1 min-w-[185px] max-w-[230px]">
+                            <select
+                              aria-label={`টোকেন #${order.tokenNumber} এর প্রিন্টার নির্বাচন করুন`}
+                              value={
+                                printerOverrides[order.id] ??
+                                (order.assignedComputerId && order.assignedPrinterId
+                                  ? `${order.assignedComputerId}::${order.assignedPrinterId}`
+                                  : printerChoices[0]?.key ?? '')
+                              }
+                              onChange={(e) =>
+                                setPrinterOverrides((prev) => ({ ...prev, [order.id]: e.target.value }))
+                              }
+                              className="w-full px-2 py-1 text-[12px] font-semibold bg-white border border-[#111318]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
+                            >
+                              {printerChoices.map((choice) => (
+                                <option key={choice.key} value={choice.key}>
+                                  {choice.printerName} ({choice.isJam ? 'জ্যাম' : choice.online ? 'অনলাইন' : 'অফলাইন'})
+                                </option>
+                              ))}
+                            </select>
+                            {(() => {
+                              const activeKey =
+                                printerOverrides[order.id] ??
+                                (order.assignedComputerId && order.assignedPrinterId
+                                  ? `${order.assignedComputerId}::${order.assignedPrinterId}`
+                                  : '');
+                              const currentChoice = printerChoices.find((c) => c.key === activeKey);
+                              if (currentChoice && (!currentChoice.online || currentChoice.isJam)) {
+                                return (
+                                  <div className="text-[11px] font-semibold text-[#dc2626]">
+                                    {currentChoice.isJam
+                                      ? 'প্রিন্টারে সমস্যা — অন্যটি বেছে নিন'
+                                      : 'প্রিন্টার অফলাইন — অন্যটি বেছে নিন'}
+                                  </div>
+                                );
+                              }
+                              return assignedPc ? (
+                                <div className="text-[11px] text-[#111318]/50 font-normal">
+                                  {assignedPc.isDemo ? 'ডেমো PC' : assignedPc.hostname}
+                                </div>
+                              ) : null;
+                            })()}
+                          </div>
+                        ) : (
+                          <div className="whitespace-nowrap">
+                            <div>{order.assignedPrinterName || 'বরাদ্দ হয়নি'}</div>
+                            {assignedPc && (
+                              <div className="text-[11px] text-[#111318]/50 font-normal mt-0.5">
+                                {assignedPc.isDemo ? 'ডেমো PC' : 'আসল এজেন্ট'}
+                              </div>
+                            )}
                           </div>
                         )}
                       </td>
@@ -404,7 +511,7 @@ export function OrdersTab({
                             <>
                               <button
                                 type="button"
-                                onClick={() => handlePrintSelected([order.id])}
+                                onClick={() => handlePrintSelected([order.id], getSelectedTarget(order))}
                                 className="px-2.5 py-1.5 rounded-md bg-[#1a56db] text-white text-[12px] font-semibold hover:bg-[#1342ab] cursor-pointer"
                               >
                                 Print
@@ -429,15 +536,48 @@ export function OrdersTab({
                               </button>
                             </>
                           )}
+                          {order.status === 'printing' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleRetry(order)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#0d7a5f] hover:bg-[#095f4a] text-white text-[12px] font-semibold cursor-pointer"
+                                title="নির্বাচিত প্রিন্টারে পুনরায় পাঠান"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>অন্য প্রিন্টারে পাঠান</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleCancel(order.id)}
+                                className="p-1.5 rounded-md border border-[#111318]/15 text-[#dc2626] hover:bg-red-50 cursor-pointer"
+                                title="বাতিল করুন"
+                                aria-label={`টোকেন #${order.tokenNumber} বাতিল করুন`}
+                              >
+                                <XCircle className="w-4 h-4" />
+                              </button>
+                            </>
+                          )}
                           {order.status === 'failed' && (
-                            <button
-                              type="button"
-                              onClick={() => handleRetry(order.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#111318] text-white text-[12px] font-semibold cursor-pointer"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5" />
-                              <span>আবার প্রিন্ট</span>
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleRetry(order)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#111318] hover:bg-[#111318]/90 text-white text-[12px] font-semibold cursor-pointer"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>আবার প্রিন্ট</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleCancel(order.id)}
+                                className="p-1.5 rounded-md border border-[#111318]/15 text-[#dc2626] hover:bg-red-50 cursor-pointer"
+                                title="বাতিল করুন"
+                                aria-label={`টোকেন #${order.tokenNumber} বাতিল করুন`}
+                              >
+                                <XCircle className="w-4 h-4" />
+                              </button>
+                            </>
                           )}
                           {order.status === 'completed' && (
                             <span className="inline-flex items-center gap-1 text-[12px] text-emerald-700 font-semibold">
