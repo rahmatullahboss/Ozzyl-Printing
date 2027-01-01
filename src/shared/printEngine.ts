@@ -69,12 +69,32 @@ export function normalizeDiscoveredPrinters(rawList: WindowsPrinterRaw[]): Disco
           : 'ready';
 
     const paperSizes: PaperSize[] = ['A4'];
-    const rawSizes = (raw.PaperSizes ?? []).map((s) => s.toLowerCase());
+    const addSize = (s: PaperSize) => {
+      if (!paperSizes.includes(s)) paperSizes.push(s);
+    };
+    const rawSizes = (raw.PaperSizes ?? []).map((s) => String(s).toLowerCase());
+    if (rawSizes.length > 0) {
+      if (rawSizes.some((s) => /\ba5\b|iso\s*a5/.test(s))) addSize('A5');
+      if (rawSizes.some((s) => /\blegal\b/.test(s))) addSize('Legal');
+      if (rawSizes.some((s) => /\bletter\b/.test(s) && !/half/.test(s))) addSize('Letter');
+      if (rawSizes.some((s) => /\ba3\b|iso\s*a3/.test(s))) addSize('A3');
+      if (rawSizes.some((s) => /\bb5\b|jis\s*b5/.test(s))) addSize('B5');
+      if (rawSizes.some((s) => /\bb4\b|jis\s*b4/.test(s))) addSize('B4');
+      if (rawSizes.some((s) => /\ba6\b|iso\s*a6/.test(s))) addSize('A6');
+      if (rawSizes.some((s) => /\bstatement\b|half\s*letter/.test(s))) addSize('Statement');
+      if (rawSizes.some((s) => /\btabloid\b|ledger/.test(s))) addSize('Tabloid');
+    } else {
+      // Universal fallback when a printer driver does not report supported PaperSizes:
+      // all standard office/shop printers support A4, A5, Legal, and Letter.
+      addSize('A5');
+      addSize('Legal');
+      addSize('Letter');
+    }
     if (rawSizes.some((s) => s.includes('legal')) || /ir\s*2\d|mp\s*2\d|bizhub|taskalfa|laserjet|e-studio/i.test(raw.Name)) {
-      paperSizes.push('Legal');
+      addSize('Legal');
     }
     if (rawSizes.some((s) => s.includes('a3')) || /ir\s*2\d|image?runner|mp\s*2\d|im\s*2\d|bizhub|taskalfa|e-studio|ar-6\d|l1800/i.test(raw.Name)) {
-      paperSizes.push('A3');
+      addSize('A3');
     }
 
     const supportsColor =

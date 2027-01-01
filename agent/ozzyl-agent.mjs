@@ -12,7 +12,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
-const AGENT_VERSION = '1.0.0';
+const AGENT_VERSION = '1.1.0';
 const CONFIG_DIR = path.join(os.homedir(), '.ozzyl-print-agent');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 const TEMP_JOB_DIR = path.join(os.tmpdir(), 'ozzyl-print-jobs');
@@ -55,10 +55,23 @@ function secureDelete(filePath) {
 async function discoverLocalPrinters() {
   if (process.platform === 'win32') {
     try {
+      const psCmd = [
+        'Add-Type -AssemblyName System.Drawing;',
+        '$res = @();',
+        'foreach ($p in (Get-Printer)) {',
+        '  $ps = New-Object System.Drawing.Printing.PrinterSettings;',
+        '  $ps.PrinterName = $p.Name;',
+        '  $sizes = @();',
+        '  if ($ps.IsValid) { $sizes = @($ps.PaperSizes | ForEach-Object { "$($_.PaperName) $($_.Kind)".Trim() } | Select-Object -Unique) }',
+        '  if ($sizes.Count -eq 0) { $sizes = @("A4","A5","Legal","Letter") }',
+        '  $res += [pscustomobject]@{ Name=$p.Name; DriverName=$p.DriverName; PortName=$p.PortName; PrinterStatus="$($p.PrinterStatus)"; PaperSizes=$sizes }',
+        '};',
+        '$res | ConvertTo-Json -Depth 4 -Compress',
+      ].join(' ');
       const { stdout } = await execFileAsync('powershell.exe', [
         '-NoProfile',
         '-Command',
-        'Get-Printer | Select-Object Name,DriverName,PortName,PrinterStatus | ConvertTo-Json -Compress',
+        psCmd,
       ]);
       const parsed = JSON.parse(stdout.trim() || '[]');
       return Array.isArray(parsed) ? parsed : [parsed];

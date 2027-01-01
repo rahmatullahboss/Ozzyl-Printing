@@ -1,7 +1,8 @@
-﻿<#
+<#
 .SYNOPSIS
-  Ozzyl Printing Agent v1.0.0 for Windows 10/11 (64-bit)
+  Ozzyl Printing Agent v1.1.0 for Windows 10/11 (64-bit)
   Connects shop printers to the Ozzyl Printing QR Server using SumatraPDF.
+  Runs silently in the system tray with zero blocking popups.
 #>
 param(
   [string]$ServerUrl = "__SERVER_URL__",
@@ -15,10 +16,11 @@ if ([string]::IsNullOrWhiteSpace($ServerUrl) -or $ServerUrl -match '^__[A-Z_]+__
 }
 $ServerUrl = $ServerUrl.TrimEnd("/")
 
-$AgentVersion = "1.0.0"
+$AgentVersion = "1.1.0"
 $DataDir = Join-Path $env:APPDATA "OzzylPrintAgent"
 $TempJobDir = Join-Path $env:TEMP "OzzylPrintJobs"
 $ConfigPath = Join-Path $DataDir "config.json"
+$LogPath = Join-Path $DataDir "agent.log"
 $SumatraPath = Join-Path $DataDir "SumatraPDF.exe"
 $ScriptDir = if ($MyInvocation.MyCommand.Path) { Split-Path -Parent $MyInvocation.MyCommand.Path } else { [System.AppDomain]::CurrentDomain.BaseDirectory }
 $LocalSumatraPath = Join-Path $ScriptDir "SumatraPDF.exe"
@@ -26,6 +28,29 @@ $SumatraDownloadUrl = "https://www.sumatrapdfreader.org/dl/rel/3.5.2/SumatraPDF-
 
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 New-Item -ItemType Directory -Force -Path $TempJobDir | Out-Null
+
+# Silent file logger — NEVER uses Write-Host / Write-Warning in GUI mode
+# because ps2exe -noConsole converts Write-Host / Write-Warning into blocking OK popups.
+function Write-AgentLog {
+  param(
+    [string]$Message,
+    [string]$Level = "INFO"
+  )
+  try {
+    if (Test-Path -LiteralPath $LogPath) {
+      $logInfo = Get-Item -LiteralPath $LogPath -ErrorAction SilentlyContinue
+      if ($logInfo -and $logInfo.Length -gt 2MB) {
+        $backup = Join-Path $DataDir "agent.prev.log"
+        Move-Item -LiteralPath $LogPath -Destination $backup -Force -ErrorAction SilentlyContinue
+      }
+    }
+    $ts = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+    Add-Content -LiteralPath $LogPath -Value "[$ts] [$Level] $Message" -Encoding UTF8 -ErrorAction SilentlyContinue
+  } catch {}
+  if ($Headless) {
+    [Console]::WriteLine("[$Level] $Message")
+  }
+}
 
 # Virtual / unsupported printer filter
 $ExcludedPatterns = @(
@@ -44,6 +69,27 @@ $ExcludedPatterns = @(
   "Barcode",
   "Zebra"
 )
+
+function Get-DriverPaperSizes([string]$PrinterName) {
+  $sizes = New-Object System.Collections.Generic.List[string]
+  try {
+    Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
+    $ps = New-Object System.Drawing.Printing.PrinterSettings
+    $ps.PrinterName = $PrinterName
+    if ($ps.IsValid) {
+      foreach ($sz in $ps.PaperSizes) {
+        $name = "$($sz.PaperName) $($sz.Kind)".Trim()
+        if ($name -and -not $sizes.Contains($name)) {
+          $sizes.Add($name) | Out-Null
+        }
+      }
+    }
+  } catch {}
+  if ($sizes.Count -eq 0) {
+    return @("A4", "A5", "Legal", "Letter")
+  }
+  return $sizes.ToArray()
+}
 
 function Get-OzzylPrinters {
   $list = @()
@@ -69,6 +115,8 @@ function Get-OzzylPrinters {
         }
       } catch {}
 
+      $paperSizes = Get-DriverPaperSizes -PrinterName $p.Name
+
       $list += @{
         Name = $p.Name
         DriverName = $p.DriverName
@@ -76,11 +124,11 @@ function Get-OzzylPrinters {
         PrinterStatus = "$($p.PrinterStatus)"
         Color = $isColor
         Duplex = $isDuplex
-        PaperSizes = @("A4")
+        PaperSizes = $paperSizes
       }
     }
   } catch {
-    Write-Warning "Get-Printer failed: $($_.Exception.Message)"
+    Write-AgentLog "Get-Printer failed: $($_.Exception.Message)" "WARN"
   }
   return $list
 }
@@ -106,7 +154,7 @@ function Ensure-SumatraPdf {
     return (Test-Path -LiteralPath $SumatraPath)
   }
   try {
-    Write-Host "Downloading SumatraPDF engine (~8 MB)..."
+    Write-AgentLog "Downloading SumatraPDF engine (~8 MB)..."
     $zipPath = Join-Path $DataDir "sumatra.zip"
     Invoke-WebRequest -Uri $SumatraDownloadUrl -OutFile $zipPath -UseBasicParsing
     Expand-Archive -Path $zipPath -DestinationPath $DataDir -Force
@@ -117,8 +165,26 @@ function Ensure-SumatraPdf {
     Remove-Item -Path $zipPath -Force -ErrorAction SilentlyContinue
     return (Test-Path -LiteralPath $SumatraPath)
   } catch {
-    Write-Warning "Could not auto-download SumatraPDF: $($_.Exception.Message)"
+    Write-AgentLog "Could not auto-download SumatraPDF: $($_.Exception.Message)" "WARN"
     return $false
+  }
+}
+
+function Resolve-SumatraPaperName([string]$RawSize) {
+  if ([string]::IsNullOrWhiteSpace($RawSize)) { return "A4" }
+  switch ($RawSize.Trim().ToLower()) {
+    "a2"        { return "A2" }
+    "a3"        { return "A3" }
+    "a4"        { return "A4" }
+    "a5"        { return "A5" }
+    "a6"        { return "A6" }
+    "b4"        { return "B4" }
+    "b5"        { return "B5" }
+    "legal"     { return "legal" }
+    "letter"    { return "letter" }
+    "statement" { return "statement" }
+    "tabloid"   { return "tabloid" }
+    default     { return $RawSize.Trim() }
   }
 }
 
@@ -131,7 +197,7 @@ function Build-PrintSettings($Job) {
   }
   if ($Job.printSide -eq "duplex") { $settings += "duplexlong" } else { $settings += "simplex" }
   if ($Job.colorMode -eq "color") { $settings += "color" } else { $settings += "monochrome" }
-  $paper = if ($Job.paperSize) { $Job.paperSize } else { "A4" }
+  $paper = Resolve-SumatraPaperName $Job.paperSize
   $settings += "paper=$paper"
   $settings += "fit"
   $copies = [Math]::Max(1, [int]$Job.copies)
@@ -148,6 +214,16 @@ function Load-Config {
 
 function Save-Config($Cfg) {
   $Cfg | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $ConfigPath -Encoding UTF8
+}
+
+function Wait-WithEvents([int]$Seconds) {
+  $ticks = [Math]::Max(1, $Seconds * 4)
+  for ($i = 0; $i -lt $ticks; $i++) {
+    if (-not $Headless) {
+      try { [System.Windows.Forms.Application]::DoEvents() } catch {}
+    }
+    Start-Sleep -Milliseconds 250
+  }
 }
 
 function Show-PairingDialog {
@@ -220,7 +296,7 @@ function Pair-Computer([string]$Code) {
         [System.Windows.Forms.MessageBox]::Show($msg, "ওজিল প্রিন্টিং — লাইসেন্স যাচাই", "OK", "Warning") | Out-Null
       } catch {}
     }
-    Write-Warning $msg
+    Write-AgentLog $msg "ERROR"
     exit 1
   }
   $cfg = @{
@@ -231,7 +307,7 @@ function Pair-Computer([string]$Code) {
     agentToken = $res.agentToken
   }
   Save-Config $cfg
-  Write-Host "Paired successfully as $($cfg.hostname) ($($cfg.computerId))"
+  Write-AgentLog "Paired successfully as $($cfg.hostname) ($($cfg.computerId))"
   return $cfg
 }
 
@@ -248,7 +324,7 @@ if (-not $config -or -not $config.agentToken) {
     }
   }
   if ([string]::IsNullOrWhiteSpace($PairingCode)) {
-    Write-Host "Pairing cancelled."
+    Write-AgentLog "Pairing cancelled."
     exit 1
   }
   $config = Pair-Computer -Code $PairingCode
@@ -270,6 +346,11 @@ if (-not $Headless) {
     $menu = New-Object System.Windows.Forms.ContextMenuStrip
     $menu.Items.Add("দোকান: $($config.hostname)") | Out-Null
     $menu.Items.Add("ইঞ্জিন: " + ($(if ($hasSumatra) { "SumatraPDF প্রস্তুত" } else { "SumatraPDF নেই" }))) | Out-Null
+    $menu.Items.Add("লগ দেখুন", $null, {
+      if (Test-Path -LiteralPath $LogPath) {
+        Start-Process -FilePath "notepad.exe" -ArgumentList "`"$LogPath`""
+      }
+    }) | Out-Null
     $menu.Items.Add("বন্ধ করুন", $null, { $tray.Visible = $false; [Environment]::Exit(0) }) | Out-Null
     $tray.ContextMenuStrip = $menu
   } catch {}
@@ -280,7 +361,7 @@ $headers = @{
   "X-Ozzyl-Agent-Token" = "$($config.agentToken)"
 }
 
-Write-Host "Ozzyl Printing Agent v$AgentVersion running for $($config.hostname) -> $ServerUrl"
+Write-AgentLog "Ozzyl Printing Agent v$AgentVersion running silently for $($config.hostname) -> $ServerUrl"
 $lastHeartbeat = [DateTime]::MinValue
 
 while ($true) {
@@ -304,11 +385,11 @@ while ($true) {
       $localPath = Join-Path $TempJobDir "token-$($job.tokenNumber)-$($job.id)$safeExt"
 
       try {
-        Write-Host "Downloading Token #$($job.tokenNumber): $($job.fileName)"
+        Write-AgentLog "Downloading Token #$($job.tokenNumber): $($job.fileName)"
         Invoke-WebRequest -Uri "$ServerUrl/api/agent/jobs/$($job.id)/file" -Headers $headers -OutFile $localPath -UseBasicParsing
 
         $settings = Build-PrintSettings $job
-        Write-Host "Printing -> $($job.printerName) [$settings]"
+        Write-AgentLog "Printing -> $($job.printerName) [$settings]"
 
         if ($hasSumatra -and (Test-Path -LiteralPath $SumatraPath)) {
           $argList = @("-print-to", "`"$($job.printerName)`"", "-print-settings", "`"$settings`"", "-silent", "`"$localPath`"")
@@ -323,12 +404,12 @@ while ($true) {
         $doneBody = @{ status = "completed"; computerId = $config.computerId } | ConvertTo-Json
         Invoke-RestMethod -Uri "$ServerUrl/api/agent/jobs/$($job.id)/status" -Method Post -Headers $headers -ContentType "application/json" -Body $doneBody | Out-Null
         $script:LastPrintText = "টোকেন #$($job.tokenNumber) — $($job.fileName)"
-        Write-Host "Completed Token #$($job.tokenNumber) — local file wiped."
+        Write-AgentLog "Completed Token #$($job.tokenNumber) — local file wiped."
       } catch {
         $errMsg = $_.Exception.Message
         $failBody = @{ status = "failed"; errorMessage = $errMsg; computerId = $config.computerId } | ConvertTo-Json
         Invoke-RestMethod -Uri "$ServerUrl/api/agent/jobs/$($job.id)/status" -Method Post -Headers $headers -ContentType "application/json" -Body $failBody | Out-Null
-        Write-Warning "Failed Token #$($job.tokenNumber): $errMsg"
+        Write-AgentLog "Failed Token #$($job.tokenNumber): $errMsg" "ERROR"
       } finally {
         Secure-DeleteFile -Path $localPath
       }
@@ -340,13 +421,13 @@ while ($true) {
     }
     if ($statusCode -eq 402) {
       if ($tray) { $tray.Text = "Ozzyl Printing Agent (লকড — সাবস্ক্রিপশন প্রয়োজন)" }
-      Write-Warning "Subscription required/expired. Printing paused until renewed in Ozzyl Dashboard."
-      Start-Sleep -Seconds 15
+      Write-AgentLog "Subscription required/expired. Printing paused until renewed in Ozzyl Dashboard." "WARN"
+      Wait-WithEvents -Seconds 15
       continue
     }
     if ($tray) { $tray.Text = "Ozzyl Printing Agent (অফলাইন) — পুনরায় চেষ্টা করছে..." }
-    Write-Warning "Sync error: $($_.Exception.Message)"
+    Write-AgentLog "Sync error: $($_.Exception.Message)" "WARN"
   }
 
-  Start-Sleep -Seconds 3
+  Wait-WithEvents -Seconds 3
 }

@@ -1,3 +1,4 @@
+import { ALL_PAPER_SIZES, PAPER_SIZE_META } from './types.ts';
 import type {
   AgentComputer,
   ColorMode,
@@ -87,6 +88,26 @@ export function parsePageRange(rangeInput: string, totalPages: number): {
   return { valid: true, pages: Array.from(pageSet).sort((a, b) => a - b) };
 }
 
+export function getPaperSizeMultiplier(paperSize: PaperSize, pricing: ShopPricing): number {
+  const custom = pricing.paperMultipliers?.[paperSize];
+  if (typeof custom === 'number' && Number.isFinite(custom) && custom > 0) {
+    return custom;
+  }
+  if (paperSize === 'A3') return pricing.a3Multiplier || PAPER_SIZE_META.A3.defaultMultiplier;
+  if (paperSize === 'Legal') return pricing.legalMultiplier || PAPER_SIZE_META.Legal.defaultMultiplier;
+  return PAPER_SIZE_META[paperSize]?.defaultMultiplier ?? 1;
+}
+
+export function getEnabledPaperSizes(pricing: ShopPricing): PaperSize[] {
+  if (Array.isArray(pricing.enabledPaperSizes) && pricing.enabledPaperSizes.length > 0) {
+    const valid = pricing.enabledPaperSizes.filter((s): s is PaperSize =>
+      (ALL_PAPER_SIZES as readonly string[]).includes(s),
+    );
+    if (valid.length > 0) return valid;
+  }
+  return [...ALL_PAPER_SIZES];
+}
+
 export function calculateOrderPrice(params: {
   selectedPagesCount: number;
   copies: number;
@@ -111,12 +132,7 @@ export function calculateOrderPrice(params: {
         ? params.pricing.bwA4Duplex
         : params.pricing.bwA4Single;
 
-  const sizeMultiplier =
-    params.paperSize === 'A3'
-      ? params.pricing.a3Multiplier
-      : params.paperSize === 'Legal'
-        ? params.pricing.legalMultiplier
-        : 1;
+  const sizeMultiplier = getPaperSizeMultiplier(params.paperSize, params.pricing);
 
   const unitPrice = Number((baseRate * sizeMultiplier).toFixed(2));
   const sheetsPerCopy = params.printSide === 'duplex' ? Math.ceil(pages / 2) : pages;

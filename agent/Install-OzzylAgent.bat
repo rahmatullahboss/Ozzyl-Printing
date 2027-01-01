@@ -1,10 +1,15 @@
 @echo off
-title Ozzyl Printing Agent Installer v1.0.0
+title Ozzyl Printing Agent Installer / Updater v1.1.0
 set "SERVER_URL=__SERVER_URL__"
 if "%SERVER_URL:~0,2%"=="__" set "SERVER_URL=http://localhost:3000"
 
 set "INSTALL_DIR=%APPDATA%\OzzylPrintAgent"
 if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"
+
+echo [0/4] Stopping any running Ozzyl Printing Agent (keeping saved pairing config)...
+taskkill /F /IM Ozzyl-Print-Agent.exe >nul 2>&1
+taskkill /F /IM Ozzyl-Print-Agent-v1.0.0.exe >nul 2>&1
+timeout /t 1 /nobreak >nul
 
 if exist "%~dp0SumatraPDF.exe" (
   echo [1/4] Installing bundled SumatraPDF engine...

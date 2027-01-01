@@ -37,12 +37,28 @@ test('normalizes Windows Get-Printer output into Mudron printer devices', () => 
   assert.equal(normalized[0].connection, 'LAN');
   assert.equal(normalized[0].supportsColor, false);
   assert.equal(normalized[0].supportsDuplex, true);
-  assert.deepEqual(normalized[0].paperSizes, ['A4', 'Legal', 'A3']);
+  assert.deepEqual(normalized[0].paperSizes, ['A4', 'A5', 'Legal', 'Letter', 'A3']);
   assert.equal(normalized[0].status, 'ready');
 
   assert.equal(normalized[1].name, 'Epson L3250');
   assert.equal(normalized[1].supportsColor, true);
+  assert.deepEqual(normalized[1].paperSizes, ['A4', 'A5', 'Legal', 'Letter']);
   assert.equal(normalized[1].status, 'offline');
+});
+
+test('maps real Windows driver PaperSizes for all SumatraPDF-supported paper formats', () => {
+  const normalized = normalizeDiscoveredPrinters([
+    {
+      Name: 'Canon LBP6030/6040/6018L',
+      DriverName: 'Canon LBP6030',
+      PortName: 'USB001',
+      PrinterStatus: 'Normal',
+      PaperSizes: ['A4 A4', 'A5 A5', 'B5 (JIS) B5', 'Letter Letter', 'Legal Legal', 'A6 A6', 'Statement Statement'],
+    },
+  ]);
+
+  assert.equal(normalized.length, 1);
+  assert.deepEqual(normalized[0].paperSizes, ['A4', 'A5', 'Legal', 'Letter', 'B5', 'A6', 'Statement']);
 });
 
 test('builds exact SumatraPDF silent print CLI command with page range, duplex, color, paper, and copies', () => {

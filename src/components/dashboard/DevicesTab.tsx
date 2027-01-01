@@ -11,10 +11,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import { MONTHLY_RATE_PER_DEVICE, formatBdt, toBnDigits } from '../../shared/mudronCore.ts';
+import { ALL_PAPER_SIZES } from '../../shared/types.ts';
 import type {
   AgentActivityLog,
   AgentComputer,
   PairingCode,
+  PaperSize,
   SubscriptionStatus,
 } from '../../shared/types.ts';
 import { api } from '../../utils/api.ts';
@@ -128,6 +130,28 @@ export function DevicesTab({
       onRefresh();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'প্রিন্টার পরিবর্তন করা যায়নি।');
+    }
+  };
+
+  const handleTogglePrinterPaperSize = async (
+    computerId: string,
+    printerId: string,
+    currentSizes: PaperSize[],
+    size: PaperSize,
+  ) => {
+    setActionError('');
+    let next: PaperSize[];
+    if (currentSizes.includes(size)) {
+      if (currentSizes.length <= 1) return;
+      next = currentSizes.filter((s) => s !== size);
+    } else {
+      next = ALL_PAPER_SIZES.filter((s) => currentSizes.includes(s) || s === size);
+    }
+    try {
+      await api.togglePrinter(shopId, computerId, printerId, { paperSizes: next });
+      onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'প্রিন্টারের কাগজের সাইজ আপডেট করা যায়নি।');
     }
   };
 
@@ -334,42 +358,68 @@ export function DevicesTab({
                   {pc.printers.map((printer) => (
                     <div
                       key={printer.id}
-                      className="px-5 py-4 flex items-center justify-between gap-3 sm:gap-4"
+                      className="px-5 py-4 space-y-2.5"
                     >
-                      <div className="flex items-start gap-3 min-w-0">
-                        <Printer className="w-5 h-5 text-[#1a56db] mt-0.5 shrink-0" />
-                        <div className="min-w-0">
-                          <div className="font-semibold text-[15px] text-[#111318]">{printer.name}</div>
-                          <div className="text-[13px] text-[#111318]/60 mt-0.5">
-                            {printer.connection} · {printer.supportsColor ? 'রঙিন' : 'সাদা-কালো'} ·{' '}
-                            {printer.supportsDuplex ? 'Duplex আছে' : 'এক পিঠ'} · {printer.paperSizes.join(', ')}
+                      <div className="flex items-center justify-between gap-3 sm:gap-4">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <Printer className="w-5 h-5 text-[#1a56db] mt-0.5 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[15px] text-[#111318]">{printer.name}</div>
+                            <div className="text-[13px] text-[#111318]/60 mt-0.5">
+                              {printer.connection} · {printer.supportsColor ? 'রঙিন' : 'সাদা-কালো'} ·{' '}
+                              {printer.supportsDuplex ? 'Duplex আছে' : 'এক পিঠ'} · {printer.paperSizes.join(', ')}
+                            </div>
+                            <div className="text-[12px] tabular-nums text-[#111318]/55 mt-0.5 sm:hidden">
+                              মোট প্রিন্ট: {toBnDigits(printer.totalPrintedJobs)}
+                            </div>
                           </div>
-                          <div className="text-[12px] tabular-nums text-[#111318]/55 mt-0.5 sm:hidden">
+                        </div>
+
+                        <div className="flex items-center gap-4 shrink-0">
+                          <span className="hidden sm:inline text-[13px] tabular-nums text-[#111318]/60">
                             মোট প্রিন্ট: {toBnDigits(printer.totalPrintedJobs)}
-                          </div>
+                          </span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={printer.enabled}
+                            aria-label={`${printer.name} চালু বা বন্ধ করুন`}
+                            onClick={() => handleTogglePrinter(pc.id, printer.id, !printer.enabled)}
+                            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                              printer.enabled ? 'bg-[#1a56db]' : 'bg-[#d1d5db]'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                printer.enabled ? 'translate-x-6' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-4 shrink-0">
-                        <span className="hidden sm:inline text-[13px] tabular-nums text-[#111318]/60">
-                          মোট প্রিন্ট: {toBnDigits(printer.totalPrintedJobs)}
-                        </span>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={printer.enabled}
-                          aria-label={`${printer.name} চালু বা বন্ধ করুন`}
-                          onClick={() => handleTogglePrinter(pc.id, printer.id, !printer.enabled)}
-                          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
-                            printer.enabled ? 'bg-[#1a56db]' : 'bg-[#d1d5db]'
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                              printer.enabled ? 'translate-x-6' : 'translate-x-1'
-                            }`}
-                          />
-                        </button>
+                      <div className="pl-8 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-semibold text-[#111318]/55 mr-1">কাগজের সাইজ:</span>
+                        {ALL_PAPER_SIZES.map((size) => {
+                          const active = printer.paperSizes.includes(size);
+                          return (
+                            <button
+                              key={size}
+                              type="button"
+                              onClick={() =>
+                                handleTogglePrinterPaperSize(pc.id, printer.id, printer.paperSizes, size)
+                              }
+                              className={`px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[#0d7a5f] text-white border-[#0d7a5f]'
+                                  : 'bg-white text-[#111318]/55 border-[#111318]/18 hover:border-[#0d7a5f]/50'
+                              }`}
+                              title={active ? `${size} বন্ধ করুন` : `${size} চালু করুন`}
+                            >
+                              {size}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   ))}

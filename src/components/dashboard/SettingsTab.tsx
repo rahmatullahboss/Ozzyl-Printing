@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { CheckCircle2, Lock, Save, Trash2 } from 'lucide-react';
-import type { Shop, ShopSettingsPatch } from '../../shared/types.ts';
+import { getEnabledPaperSizes, getPaperSizeMultiplier } from '../../shared/mudronCore.ts';
+import { ALL_PAPER_SIZES, PAPER_SIZE_META } from '../../shared/types.ts';
+import type { PaperSize, Shop, ShopSettingsPatch } from '../../shared/types.ts';
 
 interface SettingsTabProps {
   shop: Shop;
@@ -123,16 +125,20 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
         </div>
       </section>
 
-      <section className="bg-white border border-[#0f1f1b]/12 rounded-xl p-6 space-y-4">
-        <h2 className="text-[18px] font-bold text-[#0f1f1b] m-0">প্রিন্ট মূল্য তালিকা (টাকা)</h2>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <section className="bg-white border border-[#0f1f1b]/12 rounded-xl p-6 space-y-5">
+        <div>
+          <h2 className="text-[18px] font-bold text-[#0f1f1b] m-0">প্রিন্ট মূল্য তালিকা (টাকা)</h2>
+          <p className="text-[13px] text-[#4b5b56] m-0 mt-1">
+            A4-এর মূল রেট এবং অন্যান্য সব কাগজের সাইজের চালু/বন্ধ অবস্থা ও মূল্য গুণিতক এখান থেকে ঠিক করুন।
+          </p>
+        </div>
+
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[
             { id: 'bw-single', label: 'সাদা-কালো (এক পিঠ A4)', key: 'bwA4Single' as const },
             { id: 'bw-duplex', label: 'সাদা-কালো (দুই পিঠ A4)', key: 'bwA4Duplex' as const },
             { id: 'color-single', label: 'রঙিন (এক পিঠ A4)', key: 'colorA4Single' as const },
             { id: 'color-duplex', label: 'রঙিন (দুই পিঠ A4)', key: 'colorA4Duplex' as const },
-            { id: 'legal-mult', label: 'Legal গুণিতক', key: 'legalMultiplier' as const },
-            { id: 'a3-mult', label: 'A3 গুণিতক', key: 'a3Multiplier' as const },
           ].map((field) => (
             <div key={field.id}>
               <label htmlFor={field.id} className="block text-[13px] font-semibold text-[#4b5b56] mb-1">
@@ -154,6 +160,91 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
               />
             </div>
           ))}
+        </div>
+
+        <div className="pt-4 border-t border-[#0f1f1b]/10 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[15px] font-bold text-[#0f1f1b] m-0">সমর্থিত কাগজের সাইজ ও মূল্য গুণিতক</h3>
+              <p className="text-[12px] text-[#4b5b56] m-0 mt-0.5">
+                কাস্টমার যেসব সাইজ সিলেক্ট করতে পারবেন সেগুলো টিক দিন এবং প্রতিটি সাইজের গুণিতক (A4 = 1×) নির্ধারণ করুন।
+              </p>
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {ALL_PAPER_SIZES.map((size: PaperSize) => {
+              const meta = PAPER_SIZE_META[size];
+              const enabledList = getEnabledPaperSizes(pricing);
+              const isEnabled = enabledList.includes(size);
+              const mult = getPaperSizeMultiplier(size, pricing);
+
+              const toggleSize = () => {
+                setPricing((prev) => {
+                  const current = getEnabledPaperSizes(prev);
+                  let next: PaperSize[];
+                  if (current.includes(size)) {
+                    if (current.length <= 1) return prev;
+                    next = current.filter((s) => s !== size);
+                  } else {
+                    next = ALL_PAPER_SIZES.filter((s) => current.includes(s) || s === size);
+                  }
+                  return { ...prev, enabledPaperSizes: next };
+                });
+              };
+
+              const updateMult = (rawVal: string) => {
+                const parsed = Number(rawVal);
+                if (!Number.isFinite(parsed) || parsed <= 0) return;
+                setPricing((prev) => ({
+                  ...prev,
+                  ...(size === 'Legal' ? { legalMultiplier: parsed } : {}),
+                  ...(size === 'A3' ? { a3Multiplier: parsed } : {}),
+                  paperMultipliers: {
+                    ...(prev.paperMultipliers ?? {}),
+                    [size]: parsed,
+                  },
+                }));
+              };
+
+              return (
+                <div
+                  key={size}
+                  className={`p-3 rounded-lg border transition-colors ${
+                    isEnabled
+                      ? 'border-[#0d7a5f]/35 bg-[#f7fbf9]'
+                      : 'border-[#0f1f1b]/12 bg-[#f9fafb] opacity-70'
+                  }`}
+                >
+                  <label className="flex items-center justify-between gap-2 cursor-pointer mb-2">
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={isEnabled}
+                        onChange={toggleSize}
+                        className="w-4 h-4 accent-[#0d7a5f]"
+                      />
+                      <span className="font-bold text-[14px] text-[#0f1f1b]">{meta.label}</span>
+                    </span>
+                    <span className="text-[11px] text-[#4b5b56]">{meta.dimensions}</span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-[#4b5b56] shrink-0">গুণিতক:</span>
+                    <input
+                      type="number"
+                      step="0.05"
+                      min="0.25"
+                      max="10"
+                      disabled={!isEnabled}
+                      value={mult}
+                      onChange={(e) => updateMult(e.target.value)}
+                      className="w-full px-2 py-1 text-[13px] font-mono tabular-nums bg-white border border-[#0f1f1b]/20 rounded focus:outline-none focus:border-[#0d7a5f] disabled:bg-transparent"
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </section>
 

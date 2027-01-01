@@ -21,6 +21,11 @@ import {
   normalizeDiscoveredPrinters,
 } from '../src/shared/printEngine.ts';
 import type { WindowsPrinterRaw } from '../src/shared/printEngine.ts';
+import {
+  ALL_PAPER_SIZES,
+  normalizePaperSize,
+  normalizePaperSizes,
+} from '../src/shared/types.ts';
 import type {
   AgentComputer,
   ColorMode,
@@ -502,6 +507,13 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
         supportsColor: computers.some((c) => c.online && c.printers.some((p) => p.enabled && p.supportsColor)),
         supportsA3: computers.some((c) => c.online && c.printers.some((p) => p.enabled && p.paperSizes.includes('A3'))),
         supportsDuplex: computers.some((c) => c.online && c.printers.some((p) => p.enabled && p.supportsDuplex)),
+        availablePaperSizes: Array.from(
+          new Set(
+            computers
+              .filter((c) => c.online)
+              .flatMap((c) => c.printers.filter((p) => p.enabled).flatMap((p) => p.paperSizes)),
+          ),
+        ),
       },
       acceptingOrders: evaluateSubscriptionAccess(shop).active,
       activeQueueCount: activeOrders.length,
@@ -593,7 +605,7 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
     if (!rangeCheck.valid) return json({ error: rangeCheck.error ?? 'অবৈধ পৃষ্ঠা রেঞ্জ।' }, 400);
 
     const colorMode: ColorMode = body.colorMode === 'color' ? 'color' : 'bw';
-    const paperSize: PaperSize = body.paperSize === 'A3' || body.paperSize === 'Legal' ? body.paperSize : 'A4';
+    const paperSize: PaperSize = normalizePaperSize(body.paperSize);
     const printSide: PrintSide = body.printSide === 'duplex' ? 'duplex' : 'single';
     const copies = Math.max(1, Math.min(100, Math.floor(Number(body.copies) || 1)));
 
@@ -825,14 +837,35 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
         : (shopRow.bkash_password ?? null);
     const bkashConfigured = Boolean(nextAppKey && nextAppSecret);
 
+    const sanitizeMultipliers = (
+      raw?: Partial<Record<PaperSize, number>>,
+      prev?: Partial<Record<PaperSize, number>>,
+    ): Partial<Record<PaperSize, number>> | undefined => {
+      if (!raw && !prev) return undefined;
+      const merged: Partial<Record<PaperSize, number>> = { ...(prev ?? {}) };
+      if (raw && typeof raw === 'object') {
+        for (const size of ALL_PAPER_SIZES) {
+          const val = Number(raw[size]);
+          if (Number.isFinite(val) && val >= 0.25 && val <= 10) {
+            merged[size] = Number(val.toFixed(2));
+          }
+        }
+      }
+      return Object.keys(merged).length > 0 ? merged : undefined;
+    };
+
     const pricing = body.pricing
       ? {
           bwA4Single: Math.max(0.5, Number(body.pricing.bwA4Single) || shop.pricing.bwA4Single),
           bwA4Duplex: Math.max(1, Number(body.pricing.bwA4Duplex) || shop.pricing.bwA4Duplex),
           colorA4Single: Math.max(1, Number(body.pricing.colorA4Single) || shop.pricing.colorA4Single),
           colorA4Duplex: Math.max(2, Number(body.pricing.colorA4Duplex) || shop.pricing.colorA4Duplex),
-          legalMultiplier: Math.max(1, Number(body.pricing.legalMultiplier) || shop.pricing.legalMultiplier),
-          a3Multiplier: Math.max(1, Number(body.pricing.a3Multiplier) || shop.pricing.a3Multiplier),
+          legalMultiplier: Math.max(0.5, Number(body.pricing.legalMultiplier) || shop.pricing.legalMultiplier),
+          a3Multiplier: Math.max(0.5, Number(body.pricing.a3Multiplier) || shop.pricing.a3Multiplier),
+          paperMultipliers: sanitizeMultipliers(body.pricing.paperMultipliers, shop.pricing.paperMultipliers),
+          enabledPaperSizes: Array.isArray(body.pricing.enabledPaperSizes)
+            ? normalizePaperSizes(body.pricing.enabledPaperSizes, ['A4'])
+            : shop.pricing.enabledPaperSizes,
         }
       : shop.pricing;
 
@@ -1017,12 +1050,22 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       'SELECT * FROM printers WHERE id = ? AND computer_id = ? AND shop_id = ? LIMIT 1',
     )
       .bind(printerId, computerId, shopId)
-      .first<{ id: string; enabled: number; status: 'ready' | 'busy' | 'offline' | 'paper_jam' }>();
+      .first<{
+        id: string;
+        enabled: number;
+        status: 'ready' | 'busy' | 'offline' | 'paper_jam';
+        paper_sizes_json: string;
+      }>();
     if (!shopRow || !prtRow) return json({ error: 'প্রিন্টার পাওয়া যায়নি।' }, 404);
 
-    const body = await readJson<{ enabled?: boolean; status?: 'ready' | 'busy' | 'offline' | 'paper_jam' }>(req);
+    const body = await readJson<{
+      enabled?: boolean;
+      status?: 'ready' | 'busy' | 'offline' | 'paper_jam';
+      paperSizes?: PaperSize[];
+    }>(req);
     let enabled = Boolean(prtRow.enabled);
     let status = prtRow.status;
+    let paperSizesJson = prtRow.paper_sizes_json || '["A4"]';
 
     if (typeof body.enabled === 'boolean') {
       if (body.enabled && !enabled) {
@@ -1048,9 +1091,12 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       status = enabled ? 'ready' : 'offline';
     }
     if (body.status) status = body.status;
+    if (Array.isArray(body.paperSizes)) {
+      paperSizesJson = JSON.stringify(normalizePaperSizes(body.paperSizes, ['A4']));
+    }
 
-    await env.DB.prepare('UPDATE printers SET enabled = ?, status = ? WHERE id = ?')
-      .bind(enabled ? 1 : 0, status, printerId)
+    await env.DB.prepare('UPDATE printers SET enabled = ?, status = ?, paper_sizes_json = ? WHERE id = ?')
+      .bind(enabled ? 1 : 0, status, paperSizesJson, printerId)
       .run();
 
     const computers = await getComputersForShop(env.DB, shopId);
@@ -1227,6 +1273,10 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       for (const d of discovered) {
         const existing = existingByName.get(d.name.toLowerCase());
         if (existing) {
+          const shouldUpgradePaperSizes =
+            existing.paperSizes.length === 0 ||
+            (existing.paperSizes.length === 1 && existing.paperSizes[0] === 'A4' && d.paperSizes.length > 1);
+          const nextPaperSizes = shouldUpgradePaperSizes ? d.paperSizes : existing.paperSizes;
           await env.DB.prepare(
             'UPDATE printers SET model = ?, connection = ?, supports_color = ?, supports_duplex = ?, paper_sizes_json = ?, status = ? WHERE id = ?',
           )
@@ -1235,7 +1285,7 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
               d.connection,
               d.supportsColor ? 1 : 0,
               d.supportsDuplex ? 1 : 0,
-              JSON.stringify(d.paperSizes),
+              JSON.stringify(nextPaperSizes),
               existing.status === 'busy' ? 'busy' : d.status,
               existing.id,
             )

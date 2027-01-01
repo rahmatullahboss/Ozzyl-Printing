@@ -71,6 +71,17 @@ test('calculateOrderPrice computes B&W, color, duplex, legal, and A3 correctly',
   });
   assert.equal(colorA3.unitPrice, 20);
   assert.equal(colorA3.totalPrice, 120);
+
+  const bwA5 = calculateOrderPrice({
+    selectedPagesCount: 4,
+    copies: 1,
+    colorMode: 'bw',
+    paperSize: 'A5',
+    printSide: 'single',
+    pricing,
+  });
+  assert.equal(bwA5.unitPrice, 2.25);
+  assert.equal(bwA5.totalPrice, 9);
 });
 
 test('selectOptimalPrinter routes color to color printer and B&W to dedicated B&W printer', () => {

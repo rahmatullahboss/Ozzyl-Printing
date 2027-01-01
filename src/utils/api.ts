@@ -4,6 +4,7 @@ import type {
   BillingInvoice,
   DashboardSummary,
   PairingCode,
+  PaperSize,
   PrintOrder,
   Shop,
   ShopSettingsPatch,
@@ -88,7 +89,12 @@ export const api = {
         Shop,
         'id' | 'slug' | 'name' | 'address' | 'phone' | 'pricing' | 'cashEnabled' | 'bkashEnabled' | 'bkashMerchantNumber'
       >;
-      capabilities: { supportsColor: boolean; supportsA3: boolean; supportsDuplex: boolean };
+      capabilities: {
+        supportsColor: boolean;
+        supportsA3: boolean;
+        supportsDuplex: boolean;
+        availablePaperSizes?: PaperSize[];
+      };
       acceptingOrders?: boolean;
       activeQueueCount: number;
     }>(`/api/shops/${encodeURIComponent(slug)}`),
@@ -167,7 +173,11 @@ export const api = {
     shopId: string,
     computerId: string,
     printerId: string,
-    payload: { enabled?: boolean; status?: 'ready' | 'busy' | 'offline' | 'paper_jam' },
+    payload: {
+      enabled?: boolean;
+      status?: 'ready' | 'busy' | 'offline' | 'paper_jam';
+      paperSizes?: PaperSize[];
+    },
   ) =>
     requestJson<{ printer: AgentComputer['printers'][number]; summary: DashboardSummary }>(
       `/api/shop/${shopId}/computers/${computerId}/printers/${printerId}`,

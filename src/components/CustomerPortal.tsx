@@ -16,9 +16,12 @@ import {
   countPdfPagesFromBuffer,
   formatBdt,
   formatFileSize,
+  getEnabledPaperSizes,
+  getPaperSizeMultiplier,
   parsePageRange,
   toBnDigits,
 } from '../shared/mudronCore.ts';
+import { PAPER_SIZE_META } from '../shared/types.ts';
 import type {
   ColorMode,
   PaperSize,
@@ -99,6 +102,10 @@ export function CustomerPortal({
         setShop(res.shop);
         setQueueCount(res.activeQueueCount);
         setPaymentMethod(res.shop.bkashEnabled ? 'bkash' : 'cash');
+        const enabledSizes = getEnabledPaperSizes(res.shop.pricing);
+        if (enabledSizes.length > 0 && !enabledSizes.includes('A4')) {
+          setPaperSize(enabledSizes[0]);
+        }
         const isOpen = res.acceptingOrders !== false;
         setAcceptingOrders(isOpen);
         if (!isOpen) {
@@ -514,9 +521,17 @@ export function CustomerPortal({
                     onChange={(e) => setPaperSize(e.target.value as PaperSize)}
                     className="w-full px-3 py-2.5 text-[14px] font-medium bg-white border border-[#111318]/20 rounded-md"
                   >
-                    <option value="A4">A4</option>
-                    <option value="Legal">Legal (১.৫×)</option>
-                    <option value="A3">A3 (২×)</option>
+                    {getEnabledPaperSizes(shop.pricing).map((size) => {
+                      const meta = PAPER_SIZE_META[size];
+                      const mult = getPaperSizeMultiplier(size, shop.pricing);
+                      const multLabel = mult === 1 ? '' : ` (${toBnDigits(mult)}×)`;
+                      return (
+                        <option key={size} value={size}>
+                          {meta.label} — {meta.dimensions}
+                          {multLabel}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
 

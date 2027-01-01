@@ -110,7 +110,7 @@ CREATE TABLE IF NOT EXISTS orders (
   selected_pages_count INTEGER NOT NULL DEFAULT 1,
   copies INTEGER NOT NULL DEFAULT 1,
   color_mode TEXT NOT NULL DEFAULT 'bw' CHECK (color_mode IN ('bw', 'color')),
-  paper_size TEXT NOT NULL DEFAULT 'A4' CHECK (paper_size IN ('A4', 'Legal', 'A3')),
+  paper_size TEXT NOT NULL DEFAULT 'A4' CHECK (paper_size IN ('A4', 'A5', 'Legal', 'Letter', 'A3', 'B5', 'B4', 'A6', 'Statement', 'Tabloid')),
   print_side TEXT NOT NULL DEFAULT 'single' CHECK (print_side IN ('single', 'duplex')),
   total_sheets INTEGER NOT NULL DEFAULT 1,
   unit_price REAL NOT NULL DEFAULT 0,

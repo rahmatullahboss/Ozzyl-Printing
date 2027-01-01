@@ -24,6 +24,11 @@ import {
   normalizeDiscoveredPrinters,
 } from './src/shared/printEngine.ts';
 import type { WindowsPrinterRaw } from './src/shared/printEngine.ts';
+import {
+  ALL_PAPER_SIZES,
+  normalizePaperSize,
+  normalizePaperSizes,
+} from './src/shared/types.ts';
 import type {
   AgentComputer,
   BillingInvoice,
@@ -456,6 +461,13 @@ app.get('/api/shops/:slug', (req, res) => {
   const supportsDuplex = computers.some(
     (c) => c.online && c.printers.some((p) => p.enabled && p.supportsDuplex),
   );
+  const availablePaperSizes = Array.from(
+    new Set(
+      computers
+        .filter((c) => c.online)
+        .flatMap((c) => c.printers.filter((p) => p.enabled).flatMap((p) => p.paperSizes)),
+    ),
+  );
 
   res.json({
     shop: {
@@ -469,7 +481,7 @@ app.get('/api/shops/:slug', (req, res) => {
       bkashEnabled: shop.bkashEnabled,
       bkashMerchantNumber: shop.bkashMerchantNumber,
     },
-    capabilities: { supportsColor, supportsA3, supportsDuplex },
+    capabilities: { supportsColor, supportsA3, supportsDuplex, availablePaperSizes },
     acceptingOrders: evaluateSubscriptionAccess(shop).active,
     activeQueueCount: activeOrders.length,
   });
@@ -537,13 +549,33 @@ app.patch('/api/shop/:shopId/settings', (req, res) => {
   }
   if (body.pricing) {
     const p = body.pricing;
+    const sanitizeMultipliers = (
+      raw?: Partial<Record<PaperSize, number>>,
+      prev?: Partial<Record<PaperSize, number>>,
+    ): Partial<Record<PaperSize, number>> | undefined => {
+      if (!raw && !prev) return undefined;
+      const merged: Partial<Record<PaperSize, number>> = { ...(prev ?? {}) };
+      if (raw && typeof raw === 'object') {
+        for (const size of ALL_PAPER_SIZES) {
+          const val = Number(raw[size]);
+          if (Number.isFinite(val) && val >= 0.25 && val <= 10) {
+            merged[size] = Number(val.toFixed(2));
+          }
+        }
+      }
+      return Object.keys(merged).length > 0 ? merged : undefined;
+    };
     shop.pricing = {
       bwA4Single: Math.max(0.5, Number(p.bwA4Single) || shop.pricing.bwA4Single),
       bwA4Duplex: Math.max(1, Number(p.bwA4Duplex) || shop.pricing.bwA4Duplex),
       colorA4Single: Math.max(1, Number(p.colorA4Single) || shop.pricing.colorA4Single),
       colorA4Duplex: Math.max(2, Number(p.colorA4Duplex) || shop.pricing.colorA4Duplex),
-      legalMultiplier: Math.max(1, Number(p.legalMultiplier) || shop.pricing.legalMultiplier),
-      a3Multiplier: Math.max(1, Number(p.a3Multiplier) || shop.pricing.a3Multiplier),
+      legalMultiplier: Math.max(0.5, Number(p.legalMultiplier) || shop.pricing.legalMultiplier),
+      a3Multiplier: Math.max(0.5, Number(p.a3Multiplier) || shop.pricing.a3Multiplier),
+      paperMultipliers: sanitizeMultipliers(p.paperMultipliers, shop.pricing.paperMultipliers),
+      enabledPaperSizes: Array.isArray(p.enabledPaperSizes)
+        ? normalizePaperSizes(p.enabledPaperSizes, ['A4'])
+        : shop.pricing.enabledPaperSizes,
     };
   }
 
@@ -665,8 +697,7 @@ app.post('/api/shops/:slug/orders', (req, res) => {
   }
 
   const colorMode: ColorMode = body.colorMode === 'color' ? 'color' : 'bw';
-  const paperSize: PaperSize =
-    body.paperSize === 'A3' || body.paperSize === 'Legal' ? body.paperSize : 'A4';
+  const paperSize: PaperSize = normalizePaperSize(body.paperSize);
   const printSide: PrintSide = body.printSide === 'duplex' ? 'duplex' : 'single';
   const copies = Math.max(1, Math.min(100, Math.floor(Number(body.copies) || 1)));
 
@@ -1043,13 +1074,17 @@ app.post('/api/agent/heartbeat', (req, res) => {
       computer.printers = discovered.map((d) => {
         const existing = existingByName.get(d.name.toLowerCase());
         if (existing) {
+          const shouldUpgradePaperSizes =
+            existing.paperSizes.length === 0 ||
+            (existing.paperSizes.length === 1 && existing.paperSizes[0] === 'A4' && d.paperSizes.length > 1);
+          const nextPaperSizes = shouldUpgradePaperSizes ? d.paperSizes : existing.paperSizes;
           return {
             ...existing,
             model: d.model,
             connection: d.connection,
             supportsColor: d.supportsColor,
             supportsDuplex: d.supportsDuplex,
-            paperSizes: d.paperSizes,
+            paperSizes: nextPaperSizes,
             status: existing.status === 'busy' ? 'busy' : d.status,
           };
         }
@@ -1081,7 +1116,11 @@ app.patch('/api/shop/:shopId/computers/:computerId/printers/:printerId', (req, r
     res.status(404).json({ error: 'প্রিন্টার পাওয়া যায়নি।' });
     return;
   }
-  const body = req.body as { enabled?: boolean; status?: 'ready' | 'busy' | 'offline' | 'paper_jam' };
+  const body = req.body as {
+    enabled?: boolean;
+    status?: 'ready' | 'busy' | 'offline' | 'paper_jam';
+    paperSizes?: PaperSize[];
+  };
   if (typeof body.enabled === 'boolean') {
     if (body.enabled && !printer.enabled) {
       const access = evaluateSubscriptionAccess(shop);
@@ -1104,6 +1143,9 @@ app.patch('/api/shop/:shopId/computers/:computerId/printers/:printerId', (req, r
     printer.status = body.enabled ? 'ready' : 'offline';
   }
   if (body.status) printer.status = body.status;
+  if (Array.isArray(body.paperSizes)) {
+    printer.paperSizes = normalizePaperSizes(body.paperSizes, ['A4']);
+  }
   saveDb(db);
   broadcastShopEvent(req.params.shopId, 'devices-updated', { summary: buildSummary(req.params.shopId) });
   res.json({ printer, summary: buildSummary(req.params.shopId) });

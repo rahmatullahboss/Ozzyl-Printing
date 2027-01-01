@@ -1,5 +1,70 @@
 export type ColorMode = 'bw' | 'color';
-export type PaperSize = 'A4' | 'Legal' | 'A3';
+export const ALL_PAPER_SIZES = [
+  'A4',
+  'A5',
+  'Legal',
+  'Letter',
+  'A3',
+  'B5',
+  'B4',
+  'A6',
+  'Statement',
+  'Tabloid',
+] as const;
+export type PaperSize = (typeof ALL_PAPER_SIZES)[number];
+
+export interface PaperSizeMeta {
+  size: PaperSize;
+  label: string;
+  dimensions: string;
+  defaultMultiplier: number;
+  sumatraName: string;
+}
+
+export const PAPER_SIZE_META: Record<PaperSize, PaperSizeMeta> = {
+  A4: { size: 'A4', label: 'A4', dimensions: '২১০×২৯৭ মিমি', defaultMultiplier: 1, sumatraName: 'A4' },
+  A5: { size: 'A5', label: 'A5', dimensions: '১৪৮×২১০ মিমি', defaultMultiplier: 0.75, sumatraName: 'A5' },
+  Legal: { size: 'Legal', label: 'Legal', dimensions: '৮.৫×১৪ ইঞ্চি', defaultMultiplier: 1.5, sumatraName: 'legal' },
+  Letter: { size: 'Letter', label: 'Letter', dimensions: '৮.৫×১১ ইঞ্চি', defaultMultiplier: 1, sumatraName: 'letter' },
+  A3: { size: 'A3', label: 'A3', dimensions: '২৯৭×৪২০ মিমি', defaultMultiplier: 2, sumatraName: 'A3' },
+  B5: { size: 'B5', label: 'B5', dimensions: '১৭৬×২৫০ মিমি', defaultMultiplier: 0.9, sumatraName: 'B5' },
+  B4: { size: 'B4', label: 'B4', dimensions: '২৫০×৩৫৩ মিমি', defaultMultiplier: 1.5, sumatraName: 'B4' },
+  A6: { size: 'A6', label: 'A6', dimensions: '১০৫×১৪৮ মিমি', defaultMultiplier: 0.5, sumatraName: 'A6' },
+  Statement: {
+    size: 'Statement',
+    label: 'Statement',
+    dimensions: '৫.৫×৮.৫ ইঞ্চি',
+    defaultMultiplier: 0.75,
+    sumatraName: 'statement',
+  },
+  Tabloid: {
+    size: 'Tabloid',
+    label: 'Tabloid',
+    dimensions: '১১×১৭ ইঞ্চি',
+    defaultMultiplier: 2,
+    sumatraName: 'tabloid',
+  },
+};
+
+export function normalizePaperSize(value: unknown): PaperSize {
+  if (typeof value !== 'string') return 'A4';
+  const cleaned = value.trim().toLowerCase();
+  const matched = ALL_PAPER_SIZES.find((size) => size.toLowerCase() === cleaned);
+  return matched ?? 'A4';
+}
+
+export function normalizePaperSizes(values: unknown, fallback: PaperSize[] = ['A4']): PaperSize[] {
+  if (!Array.isArray(values)) return [...fallback];
+  const unique = new Set<PaperSize>();
+  for (const v of values) {
+    if (typeof v !== 'string') continue;
+    const cleaned = v.trim().toLowerCase();
+    const matched = ALL_PAPER_SIZES.find((size) => size.toLowerCase() === cleaned);
+    if (matched) unique.add(matched);
+  }
+  return unique.size > 0 ? Array.from(unique) : [...fallback];
+}
+
 export type PrintSide = 'single' | 'duplex';
 export type PaymentMethod = 'cash' | 'bkash';
 export type PaymentStatus = 'unpaid' | 'paid' | 'refunded';
@@ -18,6 +83,8 @@ export interface ShopPricing {
   colorA4Duplex: number;
   legalMultiplier: number;
   a3Multiplier: number;
+  paperMultipliers?: Partial<Record<PaperSize, number>>;
+  enabledPaperSizes?: PaperSize[];
 }
 
 export type SubscriptionStatus = 'active' | 'inactive' | 'expired';
