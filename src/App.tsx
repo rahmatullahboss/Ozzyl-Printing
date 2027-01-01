@@ -17,7 +17,13 @@ type AppView = 'public' | 'dashboard' | 'customer' | 'admin';
 const DEMO_SLUG = 'demo-print';
 
 export default function App() {
-  const [view, setView] = useState<AppView>('public');
+  const [view, setView] = useState<AppView>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const v = params.get('view');
+    const cleanPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+    if (v === 'admin' || cleanPath === '/admin') return 'admin';
+    return 'public';
+  });
   const [publicRoute, setPublicRoute] = useState<PublicRoute>('home');
   const [loginOpen, setLoginOpen] = useState(false);
   const [activeShop, setActiveShop] = useState<Shop | null>(null);
@@ -31,7 +37,8 @@ export default function App() {
     const shopParam = params.get('shop') || DEMO_SLUG;
     const orderParam = params.get('order');
 
-    if (v === 'admin' || window.location.pathname === '/admin') {
+    const cleanPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+    if (v === 'admin' || cleanPath === '/admin') {
       setView('admin');
       return;
     }

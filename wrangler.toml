@@ -7,6 +7,7 @@ compatibility_date = "2026-01-15"
 [assets]
 directory = "./dist"
 binding = "ASSETS"
+not_found_handling = "single-page-application"
 run_worker_first = ["/api/*"]
 
 # Hourly Cron Trigger: automatically purges expired customer PDFs, old sessions, and used pairing codes.
