@@ -52,7 +52,7 @@ jobs:
           } else {
             Write-Host "OZZYL_SERVER_URL not set; agent will prompt for server URL or default cleanly."
           }
-          Set-Content -LiteralPath dist-agent\ozzyl-agent-build.ps1 -Value $script -Encoding UTF8
+          Set-Content -LiteralPath dist-agent\ozzyl-agent-build.ps1 -Value $script -Encoding utf8BOM
 
       - name: Compile standalone Ozzyl-Print-Agent.exe via ps2exe
         shell: pwsh
@@ -70,7 +70,7 @@ jobs:
             -title "Ozzyl Printing Agent" `
             -product "Ozzyl Printing" `
             -company "Ozzyl" `
-            -version "1.2.0.0" `
+            -version "1.2.1.0" `
             -description "Ozzyl Printing Windows QR Print Agent"
           Copy-Item -LiteralPath dist-agent\bundle\Ozzyl-Print-Agent-v1.0.0.exe -Destination dist-agent\Ozzyl-Print-Agent-v1.0.0.exe -Force
 
@@ -85,7 +85,8 @@ jobs:
             if ($cleanUrl) {
               $content = $content.Replace('__SERVER_URL__', $cleanUrl)
             }
-            Set-Content -LiteralPath "dist-agent\bundle\$f" -Value $content -Encoding UTF8
+            $enc = if ($f -eq 'ozzyl-agent.ps1') { 'utf8BOM' } else { 'UTF8' }
+            Set-Content -LiteralPath "dist-agent\bundle\$f" -Value $content -Encoding $enc
           }
           Copy-Item -LiteralPath agent\README.md -Destination dist-agent\bundle\ -Force
           Compress-Archive -Path dist-agent\bundle\* -DestinationPath dist-agent\Ozzyl-Windows-Agent-v1.0.0.zip -Force
@@ -103,7 +104,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag || 'agent-latest' }}
-          name: "Ozzyl Printing — Windows Print Agent (v1.2.0)"
+          name: "Ozzyl Printing — Windows Print Agent (v1.2.1)"
           body: |
             ### ওজিল প্রিন্টিং (Ozzyl Printing) — Windows 10/11 (64-bit) এজেন্ট
 

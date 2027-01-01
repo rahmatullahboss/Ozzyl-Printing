@@ -1,18 +1,19 @@
 <#
 .SYNOPSIS
-  Ozzyl Printing Agent v1.2.0 for Windows 10/11 (64-bit)
+  Ozzyl Printing Agent v1.2.1 for Windows 10/11 (64-bit)
   Production-grade background print agent using SumatraPDF.
 
   Architecture & Best Practices:
-  - Single-instance Windows Mutex (prevents duplicate processes & double-printing)
-  - Dedicated background Runspace for network polling & SumatraPDF printing
+  - Clean legacy/different-path takeover + Single-Instance Windows Mutex
+  - Dedicated background MTA Runspace for network polling & SumatraPDF printing
   - Native WinForms ApplicationContext on main STA thread (tray menu never freezes)
   - Zero Write-Host / Write-Warning calls in GUI mode (no ps2exe OK popups)
-  - Explicit HTTP timeouts, TLS 1.2, exponential backoff, SumatraPDF hang timeout
+  - Explicit HTTP timeouts, TLS 1.2/1.3, UTF-8 JSON bodies, exponential backoff
+  - SHA-256 file integrity verification & SumatraPDF 120s hang timeout
   - Real Windows printer driver PaperSizes enumeration for all installed printers
   - PowerShell 5.1 array-preservation (comma operator) for single-printer shops
   - Startup orphan temp-file secure wipe & bounded job-dedup cache
-  - 1-click self-updater, dashboard launcher, re-pair dialog, and log viewer in tray
+  - 1-click self-updater with PE magic-byte check & shortcut sync
 #>
 param(
   [string]$ServerUrl = "__SERVER_URL__",
@@ -29,12 +30,12 @@ try {
   try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 }
 
-if ([string]::IsNullOrWhiteSpace($ServerUrl) -or $ServerUrl -match '^__[A-Z_]+__$') {
-  $ServerUrl = "http://localhost:3000"
+if ([string]::IsNullOrWhiteSpace($ServerUrl) -or $ServerUrl.StartsWith("__")) {
+  $ServerUrl = "https://printing.ozzyl.com"
 }
 $ServerUrl = $ServerUrl.TrimEnd("/")
 
-$AgentVersion = "1.2.0"
+$AgentVersion = "1.2.1"
 $DataDir = Join-Path $env:APPDATA "OzzylPrintAgent"
 $TempJobDir = Join-Path $env:TEMP "OzzylPrintJobs"
 $ConfigPath = Join-Path $DataDir "config.json"
@@ -47,11 +48,34 @@ $SumatraDownloadUrl = "https://www.sumatrapdfreader.org/dl/rel/3.5.2/SumatraPDF-
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 New-Item -ItemType Directory -Force -Path $TempJobDir | Out-Null
 
-# 1. Single-Instance Mutex (guarantees only one agent runs per Windows session)
+# 1. Clean takeover of legacy/different-path agent instances + Single-Instance Windows Mutex
+try {
+  $currentExePath = ""
+  try { $currentExePath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName } catch {}
+  $otherAgents = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.ProcessId -ne $PID -and (
+      ($_.Name -match 'Ozzyl-Print-Agent') -or
+      ($_.CommandLine -match 'ozzyl-agent\.ps1')
+    )
+  }
+  foreach ($proc in $otherAgents) {
+    $isSameExe = ($currentExePath -and $proc.ExecutablePath -and ($proc.ExecutablePath.Equals($currentExePath, [System.StringComparison]::OrdinalIgnoreCase)))
+    if (-not $isSameExe) {
+      Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+  }
+} catch {}
+
 $script:SingleInstanceMutex = $null
 try {
   $createdNew = $false
-  $script:SingleInstanceMutex = New-Object System.Threading.Mutex($true, "Local\OzzylPrintAgent_SingleInstance", [ref]$createdNew)
+  for ($attempt = 0; $attempt -lt 6; $attempt++) {
+    $script:SingleInstanceMutex = New-Object System.Threading.Mutex($true, "Local\OzzylPrintAgent_SingleInstance", [ref]$createdNew)
+    if ($createdNew) { break }
+    try { $script:SingleInstanceMutex.Dispose() } catch {}
+    $script:SingleInstanceMutex = $null
+    Start-Sleep -Milliseconds 250
+  }
   if (-not $createdNew) {
     exit 0
   }
@@ -204,41 +228,6 @@ function Ensure-SumatraPdf {
   }
 }
 
-function Resolve-SumatraPaperName([string]$RawSize) {
-  if ([string]::IsNullOrWhiteSpace($RawSize)) { return "A4" }
-  switch ($RawSize.Trim().ToLower()) {
-    "a2"        { return "A2" }
-    "a3"        { return "A3" }
-    "a4"        { return "A4" }
-    "a5"        { return "A5" }
-    "a6"        { return "A6" }
-    "b4"        { return "B4" }
-    "b5"        { return "B5" }
-    "legal"     { return "legal" }
-    "letter"    { return "letter" }
-    "statement" { return "statement" }
-    "tabloid"   { return "tabloid" }
-    default     { return $RawSize.Trim() }
-  }
-}
-
-function Build-PrintSettings($Job) {
-  $settings = @()
-  if ($Job.pageRange -and $Job.pageRange -ne "all" -and $Job.pageRange -ne "সব") {
-    $ascii = $Job.pageRange -replace "০","0" -replace "১","1" -replace "২","2" -replace "৩","3" -replace "৪","4" -replace "৫","5" -replace "৬","6" -replace "৭","7" -replace "৮","8" -replace "৯","9"
-    $ascii = $ascii -replace "\s+",""
-    if ($ascii -match "^[0-9,\-]+$") { $settings += $ascii }
-  }
-  if ($Job.printSide -eq "duplex") { $settings += "duplexlong" } else { $settings += "simplex" }
-  if ($Job.colorMode -eq "color") { $settings += "color" } else { $settings += "monochrome" }
-  $paper = Resolve-SumatraPaperName $Job.paperSize
-  $settings += "paper=$paper"
-  $settings += "fit"
-  $copies = [Math]::Max(1, [int]$Job.copies)
-  $settings += "${copies}x"
-  return ($settings -join ",")
-}
-
 function Load-Config {
   if (Test-Path -LiteralPath $ConfigPath) {
     try {
@@ -261,41 +250,45 @@ function Show-PairingDialog {
   Add-Type -AssemblyName System.Windows.Forms
   Add-Type -AssemblyName System.Drawing
   $form = New-Object System.Windows.Forms.Form
-  $form.Text = "ওজিল প্রিন্টিং এজেন্ট v$AgentVersion — দোকানের সাথে যুক্ত করুন"
-  $form.Size = New-Object System.Drawing.Size(430, 235)
-  $form.StartPosition = "CenterScreen"
-  $form.FormBorderStyle = "FixedDialog"
-  $form.MaximizeBox = $false
-  $form.TopMost = $true
+  try {
+    $form.Text = "ওজিল প্রিন্টিং এজেন্ট v$AgentVersion — দোকানের সাথে যুক্ত করুন"
+    $form.Size = New-Object System.Drawing.Size(430, 235)
+    $form.StartPosition = "CenterScreen"
+    $form.FormBorderStyle = "FixedDialog"
+    $form.MaximizeBox = $false
+    $form.TopMost = $true
 
-  $lbl = New-Object System.Windows.Forms.Label
-  $lbl.Text = "ড্যাশবোর্ডের ডিভাইস ট্যাব থেকে পাওয়া ৬ অক্ষরের পেয়ারিং কোড দিন:"
-  $lbl.Location = New-Object System.Drawing.Point(20, 18)
-  $lbl.Size = New-Object System.Drawing.Size(380, 38)
-  $form.Controls.Add($lbl)
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Text = "ড্যাশবোর্ডের ডিভাইস ট্যাব থেকে পাওয়া ৬ অক্ষরের পেয়ারিং কোড দিন:"
+    $lbl.Location = New-Object System.Drawing.Point(20, 18)
+    $lbl.Size = New-Object System.Drawing.Size(380, 38)
+    $form.Controls.Add($lbl)
 
-  $txt = New-Object System.Windows.Forms.TextBox
-  $txt.Location = New-Object System.Drawing.Point(20, 64)
-  $txt.Size = New-Object System.Drawing.Size(375, 34)
-  $txt.Font = New-Object System.Drawing.Font("Consolas", 16)
-  $txt.CharacterCasing = "Upper"
-  $txt.MaxLength = 8
-  $form.Controls.Add($txt)
+    $txt = New-Object System.Windows.Forms.TextBox
+    $txt.Location = New-Object System.Drawing.Point(20, 64)
+    $txt.Size = New-Object System.Drawing.Size(375, 34)
+    $txt.Font = New-Object System.Drawing.Font("Consolas", 16)
+    $txt.CharacterCasing = "Upper"
+    $txt.MaxLength = 8
+    $form.Controls.Add($txt)
 
-  $btn = New-Object System.Windows.Forms.Button
-  $btn.Text = "যুক্ত করুন"
-  $btn.Location = New-Object System.Drawing.Point(275, 126)
-  $btn.Size = New-Object System.Drawing.Size(120, 36)
-  $btn.BackColor = [System.Drawing.Color]::FromArgb(13, 122, 95)
-  $btn.ForeColor = [System.Drawing.Color]::White
-  $btn.DialogResult = [System.Windows.Forms.DialogResult]::OK
-  $form.Controls.Add($btn)
-  $form.AcceptButton = $btn
+    $btn = New-Object System.Windows.Forms.Button
+    $btn.Text = "যুক্ত করুন"
+    $btn.Location = New-Object System.Drawing.Point(275, 126)
+    $btn.Size = New-Object System.Drawing.Size(120, 36)
+    $btn.BackColor = [System.Drawing.Color]::FromArgb(13, 122, 95)
+    $btn.ForeColor = [System.Drawing.Color]::White
+    $btn.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $form.Controls.Add($btn)
+    $form.AcceptButton = $btn
 
-  if ($form.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-    return $txt.Text.Trim().ToUpper()
+    if ($form.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+      return $txt.Text.Trim().ToUpper()
+    }
+    return ""
+  } finally {
+    $form.Dispose()
   }
-  return ""
 }
 
 function Pair-Computer([string]$Code, [switch]$ReturnNullOnFailure) {
@@ -303,20 +296,21 @@ function Pair-Computer([string]$Code, [switch]$ReturnNullOnFailure) {
   $osCaption = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).Caption
   if (-not $osCaption) { $osCaption = "Windows 10/11 64-bit" }
 
-  $body = @{
+  $bodyJson = @{
     code = $Code
     hostname = $env:COMPUTERNAME
     osVersion = $osCaption
     agentVersion = $AgentVersion
     printers = @($printers)
   } | ConvertTo-Json -Depth 6
+  $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($bodyJson)
 
   try {
-    $res = Invoke-RestMethod -Uri "$ServerUrl/api/agent/pair" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 20
+    $res = Invoke-RestMethod -Uri "$ServerUrl/api/agent/pair" -Method Post -ContentType "application/json; charset=utf-8" -Body $bodyBytes -TimeoutSec 20
   } catch {
     $statusCode = 0
     if ($_.Exception.Response) {
-      $statusCode = [int]$_.Exception.Response.StatusCode
+      try { $statusCode = [int]$_.Exception.Response.StatusCode } catch {}
     }
     $msg = if ($statusCode -eq 402) {
       "সক্রিয় সাবস্ক্রিপশন নেই! ওজিল প্রিন্টিং এজেন্ট ব্যবহার করতে প্রথমে ড্যাশবোর্ডের বিল ও পেমেন্ট পেজ থেকে সাবস্ক্রিপশন নিন।"
@@ -355,24 +349,37 @@ function Invoke-SelfUpdate {
     $info = Get-Item -LiteralPath $newExe -ErrorAction Stop
     if ($info.Length -lt 50KB) {
       Remove-Item -LiteralPath $newExe -Force -ErrorAction SilentlyContinue
-      throw "Downloaded update file looks invalid ($($info.Length) bytes)."
+      throw "Downloaded update file is too small ($($info.Length) bytes)."
+    }
+
+    # Verify Windows PE executable magic bytes ('MZ' = 0x4D, 0x5A) so HTML error pages never overwrite the EXE
+    $header = New-Object byte[] 2
+    $fs = [System.IO.File]::OpenRead($newExe)
+    try { $read = $fs.Read($header, 0, 2) } finally { $fs.Close() }
+    if ($read -lt 2 -or $header[0] -ne 0x4D -or $header[1] -ne 0x5A) {
+      Remove-Item -LiteralPath $newExe -Force -ErrorAction SilentlyContinue
+      throw "Downloaded file is not a valid Windows executable."
     }
 
     $batLines = @(
       "@echo off",
       "timeout /t 2 /nobreak >nul",
       "taskkill /F /PID $PID >nul 2>&1",
+      "taskkill /F /IM Ozzyl-Print-Agent.exe >nul 2>&1",
+      "taskkill /F /IM Ozzyl-Print-Agent-v1.0.0.exe >nul 2>&1",
       "timeout /t 1 /nobreak >nul",
       "move /Y `"$newExe`" `"$targetExe`" >nul",
+      "powershell -NoProfile -ExecutionPolicy Bypass -Command `"`$ws = New-Object -ComObject WScript.Shell; `$desk = [Environment]::GetFolderPath('Desktop'); `$s1 = `$ws.CreateShortcut(`$desk + '\Ozzyl Printing.lnk'); `$s1.TargetPath = '$targetExe'; `$s1.WorkingDirectory = '$DataDir'; `$s1.Save(); `$st = [Environment]::GetFolderPath('Startup'); `$s2 = `$ws.CreateShortcut(`$st + '\OzzylPrintAgent.lnk'); `$s2.TargetPath = '$targetExe'; `$s2.WorkingDirectory = '$DataDir'; `$s2.Save();`" >nul 2>&1",
       "start `"`" `"$targetExe`"",
       "del `"%~f0`""
     )
     Set-Content -LiteralPath $updaterBat -Value ($batLines -join "`r`n") -Encoding ASCII
     Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"$updaterBat`"" -WindowStyle Hidden
-    return $true
+    return @{ ok = $true; error = "" }
   } catch {
-    Write-AgentLog "Self-update failed: $($_.Exception.Message)" "ERROR"
-    return $false
+    $msg = $_.Exception.Message
+    Write-AgentLog "Self-update failed: $msg" "ERROR"
+    return @{ ok = $false; error = $msg }
   }
 }
 
@@ -416,7 +423,7 @@ $shared = [hashtable]::Synchronized(@{
   Headless = [bool]$Headless
 })
 
-# Background worker scriptblock (runs on its own Runspace so the UI thread NEVER freezes)
+# Background worker scriptblock (runs on its own MTA Runspace so the UI thread NEVER freezes)
 $workerScript = {
   param($S)
   $ErrorActionPreference = "Stop"
@@ -580,12 +587,13 @@ $workerScript = {
 
       if (((Get-Date) - $lastHeartbeat).TotalSeconds -ge 20) {
         $printers = @(Scan-Printers)
-        $hbBody = @{
+        $hbJson = @{
           computerId = $S.ComputerId
           agentVersion = $S.AgentVersion
           printers = @($printers)
         } | ConvertTo-Json -Depth 6
-        Invoke-RestMethod -Uri "$($S.ServerUrl)/api/agent/heartbeat" -Method Post -Headers $headers -ContentType "application/json" -Body $hbBody -TimeoutSec 15 | Out-Null
+        $hbBytes = [System.Text.Encoding]::UTF8.GetBytes($hbJson)
+        Invoke-RestMethod -Uri "$($S.ServerUrl)/api/agent/heartbeat" -Method Post -Headers $headers -ContentType "application/json; charset=utf-8" -Body $hbBytes -TimeoutSec 15 | Out-Null
         $lastHeartbeat = Get-Date
       }
 
@@ -605,9 +613,27 @@ $workerScript = {
         $localPath = Join-Path $S.TempJobDir "token-$($job.tokenNumber)-$($job.id)$safeExt"
 
         try {
+          if ([string]::IsNullOrWhiteSpace($job.printerName)) {
+            throw "No printer assigned to this job."
+          }
+          if ($null -ne $job.fileAvailable -and (-not [bool]$job.fileAvailable)) {
+            throw "Print file is no longer available on server."
+          }
+
           $S.StatusText = "প্রিন্ট হচ্ছে (#$($job.tokenNumber))"
           Write-WorkerLog "Downloading Token #$($job.tokenNumber): $($job.fileName)"
           Invoke-WebRequest -Uri "$($S.ServerUrl)/api/agent/jobs/$($job.id)/file" -Headers $headers -OutFile $localPath -UseBasicParsing -TimeoutSec 60
+
+          $dlInfo = Get-Item -LiteralPath $localPath -ErrorAction Stop
+          if ($dlInfo.Length -le 0) {
+            throw "Downloaded print file is empty (0 bytes)."
+          }
+          if (-not [string]::IsNullOrWhiteSpace($job.fileSha256)) {
+            $actualHash = (Get-FileHash -LiteralPath $localPath -Algorithm SHA256).Hash.ToLower()
+            if ($actualHash -ne $job.fileSha256.Trim().ToLower()) {
+              throw "File integrity check (SHA-256) failed."
+            }
+          }
 
           $settings = Build-Settings $job
           Write-WorkerLog "Printing -> $($job.printerName) [$settings]"
@@ -627,16 +653,18 @@ $workerScript = {
             if ($proc) { $proc.WaitForExit(120000) | Out-Null }
           }
 
-          $doneBody = @{ status = "completed"; computerId = $S.ComputerId } | ConvertTo-Json
-          Invoke-RestMethod -Uri "$($S.ServerUrl)/api/agent/jobs/$($job.id)/status" -Method Post -Headers $headers -ContentType "application/json" -Body $doneBody -TimeoutSec 15 | Out-Null
+          $doneJson = @{ status = "completed"; computerId = $S.ComputerId } | ConvertTo-Json
+          $doneBytes = [System.Text.Encoding]::UTF8.GetBytes($doneJson)
+          Invoke-RestMethod -Uri "$($S.ServerUrl)/api/agent/jobs/$($job.id)/status" -Method Post -Headers $headers -ContentType "application/json; charset=utf-8" -Body $doneBytes -TimeoutSec 15 | Out-Null
           $S.LastPrintText = "টোকেন #$($job.tokenNumber) ($($job.paperSize))"
           $S.StatusText = "অনলাইন"
           Write-WorkerLog "Completed Token #$($job.tokenNumber) — local file wiped."
         } catch {
           $errMsg = $_.Exception.Message
           try {
-            $failBody = @{ status = "failed"; errorMessage = $errMsg; computerId = $S.ComputerId } | ConvertTo-Json
-            Invoke-RestMethod -Uri "$($S.ServerUrl)/api/agent/jobs/$($job.id)/status" -Method Post -Headers $headers -ContentType "application/json" -Body $failBody -TimeoutSec 15 | Out-Null
+            $failJson = @{ status = "failed"; errorMessage = $errMsg; computerId = $S.ComputerId } | ConvertTo-Json
+            $failBytes = [System.Text.Encoding]::UTF8.GetBytes($failJson)
+            Invoke-RestMethod -Uri "$($S.ServerUrl)/api/agent/jobs/$($job.id)/status" -Method Post -Headers $headers -ContentType "application/json; charset=utf-8" -Body $failBytes -TimeoutSec 15 | Out-Null
           } catch {}
           $S.StatusText = "অনলাইন"
           Write-WorkerLog "Failed Token #$($job.tokenNumber): $errMsg" "ERROR"
@@ -736,13 +764,32 @@ $openDashItem.Add_Click({
 
 $updateItem = New-Object System.Windows.Forms.ToolStripMenuItem("আপডেট চেক ও ইনস্টল করুন")
 $updateItem.Add_Click({
-  $ok = Invoke-SelfUpdate
-  if ($ok) {
+  $updateItem.Enabled = $false
+  $updateItem.Text = "আপডেট ডাউনলোড হচ্ছে..."
+  try {
+    $tray.BalloonTipTitle = "ওজিল প্রিন্টিং এজেন্ট"
+    $tray.BalloonTipText = "নতুন আপডেট ডাউনলোড হচ্ছে, অনুগ্রহ করে অপেক্ষা করুন..."
+    $tray.ShowBalloonTip(3000)
+  } catch {}
+  [System.Windows.Forms.Application]::DoEvents()
+
+  $res = Invoke-SelfUpdate
+  if ($res.ok) {
     $shared.ShouldExit = $true
+    try { $uiTimer.Stop(); $uiTimer.Dispose() } catch {}
     try { $tray.Visible = $false; $tray.Dispose() } catch {}
+    try { $psWorker.Stop(); $psWorker.Dispose(); $runspace.Close(); $runspace.Dispose() } catch {}
     try { if ($script:SingleInstanceMutex) { $script:SingleInstanceMutex.ReleaseMutex(); $script:SingleInstanceMutex.Dispose() } } catch {}
     [System.Windows.Forms.Application]::ExitThread()
     [Environment]::Exit(0)
+  } else {
+    $updateItem.Text = "আপডেট চেক ও ইনস্টল করুন"
+    $updateItem.Enabled = $true
+    try {
+      $tray.BalloonTipTitle = "আপডেট ব্যর্থ হয়েছে"
+      $tray.BalloonTipText = "পরে আবার চেষ্টা করুন। বিস্তারিত লগ ফাইলে দেখুন।"
+      $tray.ShowBalloonTip(4000)
+    } catch {}
   }
 })
 
