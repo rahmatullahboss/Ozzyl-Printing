@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   Copy,
@@ -34,7 +34,28 @@ interface DevicesTabProps {
   onOpenBilling: () => void;
 }
 
-const LATEST_AGENT_VERSION = '1.2.2';
+const LATEST_AGENT_VERSION = '2.0.0';
+
+interface OzzylDesktopBridge {
+  isDesktop?: boolean;
+  version?: string;
+  hostname?: string;
+}
+
+interface WebView2Chrome {
+  webview?: {
+    postMessage: (msg: unknown) => void;
+  };
+}
+
+function getDesktopBridge(): { bridge: OzzylDesktopBridge | null; postMessage: ((msg: unknown) => void) | null } {
+  if (typeof window === 'undefined') return { bridge: null, postMessage: null };
+  const win = window as unknown as { __OZZYL_DESKTOP__?: OzzylDesktopBridge; chrome?: WebView2Chrome };
+  const postMessage = win.chrome?.webview?.postMessage
+    ? (msg: unknown) => win.chrome?.webview?.postMessage(msg)
+    : null;
+  return { bridge: win.__OZZYL_DESKTOP__ ?? null, postMessage };
+}
 
 function formatShortTime(iso: string): string {
   const date = new Date(iso);
@@ -62,6 +83,37 @@ export function DevicesTab({
   const [actionError, setActionError] = useState('');
   const [copiedCli, setCopiedCli] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [desktopPairing, setDesktopPairing] = useState(false);
+  const [desktopNotice, setDesktopNotice] = useState('');
+
+  const { bridge: desktopBridge, postMessage: postToDesktop } = getDesktopBridge();
+  const isInsideDesktopApp = Boolean(desktopBridge?.isDesktop && postToDesktop);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPaired = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ ok?: boolean; message?: string }>).detail;
+      setDesktopPairing(false);
+      if (detail?.ok) {
+        setDesktopNotice(detail.message || 'এই কম্পিউটার সফলভাবে যুক্ত হয়েছে!');
+        setShowPairModal(false);
+        setPairingCode(null);
+        onRefresh();
+      } else {
+        setPairingError(detail?.message || 'ডেস্কটপ অ্যাপ পেয়ার করা যায়নি।');
+      }
+    };
+    window.addEventListener('ozzyl-desktop-paired', onPaired);
+    return () => window.removeEventListener('ozzyl-desktop-paired', onPaired);
+  }, [onRefresh]);
+
+  const handleDesktopDirectPair = () => {
+    if (!pairingCode || !postToDesktop) return;
+    setDesktopPairing(true);
+    setPairingError('');
+    setDesktopNotice('');
+    postToDesktop({ type: 'pair', code: pairingCode.code });
+  };
 
   const serverOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
   const activePrintersCount = computers.reduce(
@@ -225,14 +277,27 @@ export function DevicesTab({
         </div>
       )}
 
-      {/* Single Simple Windows App Download */}
+      {desktopNotice && (
+        <div className="p-3.5 rounded-lg bg-[#ecfdf5] border border-[#0d7a5f]/35 text-[13px] font-semibold text-[#065f46]">
+          {desktopNotice}
+        </div>
+      )}
+
+      {/* Single Simple Windows Desktop Software Download */}
       <div className="bg-white border border-[#0f1f1b]/12 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1 max-w-xl">
-          <h3 className="text-[16px] font-bold text-[#0f1f1b] m-0">
-            Ozzyl Printing Windows App (v{LATEST_AGENT_VERSION})
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[16px] font-bold text-[#0f1f1b] m-0">
+              Ozzyl Printing Desktop Software (v{LATEST_AGENT_VERSION})
+            </h3>
+            {isInsideDesktopApp && (
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#ecfdf5] text-[#0d7a5f] border border-[#0d7a5f]/25">
+                ডেস্কটপ অ্যাপ চালু আছে
+              </span>
+            )}
+          </div>
           <p className="text-[13px] text-[#4b5b56] m-0">
-            একটি ফাইল ডাউনলোড করে চালু করলেই সবকিছু অটো ইনস্টল ও Windows Startup-এ যুক্ত হবে। পেয়ার করতে নিচের ৬ অক্ষরের পেয়ারিং কোড ও সক্রিয় সাবস্ক্রিপশন লাগবে।
+            অল-ইন-ওয়ান Windows সফটওয়্যার — একবার ইনস্টল করলেই ভেতরে সম্পূর্ণ ড্যাশবোর্ড + ব্যাকগ্রাউন্ড অটো-প্রিন্ট ইঞ্জিন একসাথে চলবে। উইন্ডো বন্ধ করলে সিস্টেম ট্রেতে চালু থাকবে।
           </p>
           <div className="text-[13px] font-semibold tabular-nums text-[#0d7a5f] pt-0.5">
             {toBnDigits(licensedDevices)}টির মধ্যে {toBnDigits(activePrintersCount)}টি প্রিন্টার চালু · {formatBdt(MONTHLY_RATE_PER_DEVICE)}/মাস
@@ -244,7 +309,7 @@ export function DevicesTab({
           className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#0d7a5f] text-white hover:bg-[#095f4a] transition-colors font-semibold text-[14px] whitespace-nowrap shrink-0"
         >
           <Download className="w-4 h-4 shrink-0" />
-          <span>Windows অ্যাপ ডাউনলোড (v{LATEST_AGENT_VERSION})</span>
+          <span>Windows সফটওয়্যার ডাউনলোড (v{LATEST_AGENT_VERSION})</span>
         </a>
       </div>
 
@@ -255,13 +320,31 @@ export function DevicesTab({
             <div>
               <h3 className="text-[17px] font-bold text-[#111318] m-0">১৫ মিনিটের পেয়ারিং কোড</h3>
               <p className="text-[13px] text-[#111318]/70 m-0 mt-1">
-                Windows এজেন্টে এই কোডটি বসান, অথবা টার্মিনালে নিচের কমান্ডটি চালিয়ে আসল পেয়ারিং করুন।
+                {isInsideDesktopApp
+                  ? 'নিচের সবুজ বাটনে চাপলেই এই কম্পিউটারটি সরাসরি যুক্ত হয়ে যাবে।'
+                  : 'Windows সফটওয়্যারে এই কোডটি বসান, অথবা টার্মিনালে নিচের কমান্ডটি চালিয়ে আসল পেয়ারিং করুন।'}
               </p>
             </div>
             <div className="font-mono text-[32px] font-extrabold tracking-[0.2em] text-[#1a56db] bg-white px-5 py-2 rounded-lg border border-[#1a56db]/30">
               {pairingCode.code}
             </div>
           </div>
+
+          {isInsideDesktopApp && (
+            <div className="bg-[#ecfdf5] border border-[#0d7a5f]/35 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-[13px] font-semibold text-[#065f46]">
+                Ozzyl Desktop ({desktopBridge?.hostname || 'এই পিসি'}) শনাক্ত হয়েছে — কোড টাইপ করা লাগবে না!
+              </div>
+              <button
+                type="button"
+                disabled={desktopPairing}
+                onClick={handleDesktopDirectPair}
+                className="px-4 py-2 text-[13px] font-bold text-white bg-[#0d7a5f] hover:bg-[#095f4a] rounded-md cursor-pointer disabled:opacity-60"
+              >
+                {desktopPairing ? 'যুক্ত হচ্ছে...' : 'এই পিসি ১-ক্লিকে যুক্ত করুন'}
+              </button>
+            </div>
+          )}
 
           <div className="bg-[#111318] text-[#f3f4f6] rounded-lg px-4 py-3 flex items-center justify-between gap-3">
             <code className="font-mono text-[12px] break-all">{cliPairingCommand}</code>

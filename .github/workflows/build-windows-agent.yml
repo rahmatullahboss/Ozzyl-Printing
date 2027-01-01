@@ -1,9 +1,10 @@
-name: Build Ozzyl Windows Print Agent
+name: Build Ozzyl Windows Desktop & Print Agent
 
 on:
   push:
     branches: [main, master]
     paths:
+      - 'desktop-app/**'
       - 'agent/**'
       - '.github/workflows/build-windows-agent.yml'
   workflow_dispatch:
@@ -24,6 +25,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
       - name: Prepare build directory
         shell: pwsh
         run: |
@@ -39,42 +45,43 @@ jobs:
           $exe = Get-ChildItem -Path dist-agent\sumatra -Filter "SumatraPDF*.exe" | Select-Object -First 1
           Copy-Item -LiteralPath $exe.FullName -Destination dist-agent\bundle\SumatraPDF.exe -Force
 
-      - name: Bake production server URL into agent (if APP_URL secret/var is set)
+      - name: Bake production server URL into Desktop App (if OZZYL_SERVER_URL is set)
         shell: pwsh
         env:
           PROD_SERVER_URL: ${{ vars.OZZYL_SERVER_URL || secrets.OZZYL_SERVER_URL }}
         run: |
-          $script = Get-Content -LiteralPath agent\ozzyl-agent.ps1 -Raw -Encoding UTF8
           if (-not [string]::IsNullOrWhiteSpace($env:PROD_SERVER_URL)) {
             $cleanUrl = $env:PROD_SERVER_URL.TrimEnd('/')
-            $script = $script.Replace('__SERVER_URL__', $cleanUrl)
-            Write-Host "Configured server URL: $cleanUrl"
+            $appPaths = Get-Content -LiteralPath desktop-app\AppPaths.cs -Raw -Encoding UTF8
+            $appPaths = $appPaths.Replace('https://printing.ozzyl.com', $cleanUrl)
+            Set-Content -LiteralPath desktop-app\AppPaths.cs -Value $appPaths -Encoding UTF8
+            Write-Host "Configured Desktop App server URL: $cleanUrl"
           } else {
-            Write-Host "OZZYL_SERVER_URL not set; agent will prompt for server URL or default cleanly."
+            Write-Host "Using default production server URL: https://printing.ozzyl.com"
           }
-          Set-Content -LiteralPath dist-agent\ozzyl-agent-build.ps1 -Value $script -Encoding utf8BOM
 
-      - name: Compile standalone Ozzyl-Print-Agent.exe via ps2exe
+      - name: Build & publish self-contained Ozzyl Printing Desktop Software (v2.0.0)
         shell: pwsh
         run: |
-          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module -Name ps2exe -Scope CurrentUser -Force
-          Import-Module ps2exe
-          Invoke-ps2exe `
-            -inputFile dist-agent\ozzyl-agent-build.ps1 `
-            -outputFile dist-agent\bundle\Ozzyl-Print-Agent-v1.0.0.exe `
-            -noConsole `
-            -noOutput `
-            -noError `
-            -STA `
-            -title "Ozzyl Printing Agent" `
-            -product "Ozzyl Printing" `
-            -company "Ozzyl" `
-            -version "1.2.2.0" `
-            -description "Ozzyl Printing Windows QR Print Agent"
-          Copy-Item -LiteralPath dist-agent\bundle\Ozzyl-Print-Agent-v1.0.0.exe -Destination dist-agent\Ozzyl-Print-Agent-v1.0.0.exe -Force
+          dotnet publish desktop-app\OzzylPrintingDesktop.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o dist-agent\publish
 
-      - name: Package Windows ZIP bundle (Agent EXE + SumatraPDF + Installer + Scripts)
+          $builtExe = "dist-agent\publish\Ozzyl-Print-Agent.exe"
+          if (-not (Test-Path -LiteralPath $builtExe)) {
+            throw "Expected published EXE not found at $builtExe"
+          }
+          Copy-Item -LiteralPath $builtExe -Destination dist-agent\Ozzyl-Print-Agent-v1.0.0.exe -Force
+          Copy-Item -LiteralPath $builtExe -Destination dist-agent\bundle\Ozzyl-Print-Agent-v1.0.0.exe -Force
+
+      - name: Package Windows ZIP bundle (Desktop EXE + SumatraPDF + Fallback Scripts)
         shell: pwsh
         env:
           PROD_SERVER_URL: ${{ vars.OZZYL_SERVER_URL || secrets.OZZYL_SERVER_URL }}
@@ -104,14 +111,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag || 'agent-latest' }}
-          name: "Ozzyl Printing — Windows Print Agent (v1.2.2)"
+          name: "Ozzyl Printing — Windows Desktop Software (v2.0.0)"
           body: |
-            ### ওজিল প্রিন্টিং (Ozzyl Printing) — Windows 10/11 (64-bit) এজেন্ট
+            ### ওজিল প্রিন্টিং (Ozzyl Printing) — Windows 10/11 (64-bit) পূর্ণাঙ্গ ডেস্কটপ সফটওয়্যার (v2.0.0)
 
-            - **Ozzyl-Print-Agent-v1.0.0.exe** — সরাসরি চালু করার সিঙ্গেল Windows এক্সিকিউটেবল।
-            - **Ozzyl-Windows-Agent-v1.0.0.zip** — পূর্ণ প্যাকেজ (এজেন্ট `.exe`, `SumatraPDF.exe`, `Install-OzzylAgent.bat`, `ozzyl-agent.ps1`, `ozzyl-agent.mjs`)।
+            - **Ozzyl-Print-Agent-v1.0.0.exe** — অল-ইন-ওয়ান Windows ডেস্কটপ সফটওয়্যার (সম্পূর্ণ ড্যাশবোর্ড + ব্যাকগ্রাউন্ড অটো-প্রিন্টিং ইঞ্জিন + সিস্টেম ট্রে + ১-ক্লিক পেয়ারিং)।
+            - **Ozzyl-Windows-Agent-v1.0.0.zip** — পূর্ণ প্যাকেজ (ডেস্কটপ সফটওয়্যার `.exe`, `SumatraPDF.exe`, এবং ব্যাকআপ CLI স্ক্রিপ্ট)।
 
-            > নোট: সফটওয়্যারটি বিনামূল্যে ডাউনলোড ও ইনস্টল করা যাবে। তবে প্রিন্টার পেয়ার করে অটো প্রিন্টিং চালু করতে ড্যাশবোর্ডে সক্রিয় সাবস্ক্রিপশন ও ৬ অক্ষরের পেয়ারিং কোড আবশ্যক।
+            > নোট: সফটওয়্যারটি বিনামূল্যে ডাউনলোড ও ইনস্টল করা যাবে। তবে প্রিন্টার পেয়ার করে অটো প্রিন্টিং চালু করতে ড্যাশবোর্ডে সক্রিয় সাবস্ক্রিপশন আবশ্যক।
           files: |
             dist-agent/Ozzyl-Print-Agent-v1.0.0.exe
             dist-agent/Ozzyl-Windows-Agent-v1.0.0.zip
