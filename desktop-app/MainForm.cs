@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
@@ -10,6 +11,9 @@ namespace OzzylPrintingDesktop;
 
 internal sealed class MainForm : Form
 {
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
     private readonly PrintEngine _engine;
     private readonly CancellationTokenSource _cts = new();
     private readonly bool _startMinimized;
@@ -28,10 +32,15 @@ internal sealed class MainForm : Form
     private Button _pairBtn = null!;
     private Button _updateBtn = null!;
 
+    private Icon? _windowIcon;
+    private Icon? _currentTrayIcon;
+    private ConnectionState? _lastTrayIconState;
+
     private bool _allowExit;
     private bool _trayHintShown;
     private bool _firstShowHandled;
     private bool _webViewInitialized;
+    private bool _webViewNeedsReloadOnOnline;
     private Color _dotColor = Color.FromArgb(245, 158, 11);
 
     public MainForm(bool startMinimized)
@@ -45,7 +54,8 @@ internal sealed class MainForm : Form
         MinimumSize = new Size(960, 620);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(247, 248, 246);
-        Icon = CreateBrandIcon();
+        _windowIcon = CreateBrandIcon(Color.FromArgb(13, 122, 95));
+        Icon = _windowIcon;
 
         BuildTopToolbar();
         BuildWebViewHost();
@@ -82,18 +92,34 @@ internal sealed class MainForm : Form
 
     private void BuildTopToolbar()
     {
-        var bar = new Panel
+        var bar = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 42,
+            Height = 44,
+            ColumnCount = 3,
+            RowCount = 1,
             BackColor = Color.FromArgb(15, 31, 27),
-            Padding = new Padding(12, 0, 12, 0)
+            Padding = new Padding(10, 0, 10, 0)
+        };
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        var leftPanel = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Padding = new Padding(0, 10, 8, 0),
+            Margin = Padding.Empty,
+            BackColor = Color.Transparent
         };
 
         _statusDot = new Panel
         {
             Size = new Size(10, 10),
-            Location = new Point(14, 16),
+            Margin = new Padding(2, 6, 8, 0),
             BackColor = Color.Transparent
         };
         _statusDot.Paint += (_, e) =>
@@ -102,35 +128,38 @@ internal sealed class MainForm : Form
             using var brush = new SolidBrush(_dotColor);
             e.Graphics.FillEllipse(brush, 0, 0, 9, 9);
         };
-        bar.Controls.Add(_statusDot);
 
         _statusLabel = new Label
         {
             AutoSize = true,
-            Location = new Point(30, 11),
             ForeColor = Color.White,
             Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            Margin = new Padding(0, 1, 0, 0),
             Text = "ওজিল প্রিন্টিং — সংযুক্ত হচ্ছে..."
         };
-        bar.Controls.Add(_statusLabel);
+
+        leftPanel.Controls.Add(_statusDot);
+        leftPanel.Controls.Add(_statusLabel);
 
         _lastPrintLabel = new Label
         {
-            AutoSize = true,
-            Location = new Point(360, 12),
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true,
             ForeColor = Color.FromArgb(180, 212, 200),
             Font = new Font("Segoe UI", 8.8f),
+            Padding = new Padding(10, 0, 10, 0),
             Text = ""
         };
-        bar.Controls.Add(_lastPrintLabel);
 
         var rightButtons = new FlowLayoutPanel
         {
-            Dock = DockStyle.Right,
             AutoSize = true,
+            Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
-            Padding = new Padding(0, 6, 0, 0),
+            Padding = new Padding(0, 7, 0, 0),
+            Margin = Padding.Empty,
             BackColor = Color.Transparent
         };
 
@@ -139,7 +168,8 @@ internal sealed class MainForm : Form
         {
             if (_webView?.CoreWebView2 != null)
             {
-                _webView.CoreWebView2.Reload();
+                _webViewNeedsReloadOnOnline = false;
+                _webView.CoreWebView2.Navigate($"{_engine.ServerUrl}/?view=dashboard");
             }
             else
             {
@@ -161,7 +191,9 @@ internal sealed class MainForm : Form
         rightButtons.Controls.Add(logBtn);
         rightButtons.Controls.Add(_updateBtn);
 
-        bar.Controls.Add(rightButtons);
+        bar.Controls.Add(leftPanel, 0, 0);
+        bar.Controls.Add(_lastPrintLabel, 1, 0);
+        bar.Controls.Add(rightButtons, 2, 0);
         Controls.Add(bar);
     }
 
@@ -216,7 +248,25 @@ internal sealed class MainForm : Form
 
             core.WebMessageReceived += async (_, args) =>
             {
+                if (!IsTrustedServerOrigin(core.Source))
+                {
+                    AgentLogger.Warn($"Blocked WebMessage from untrusted origin: {core.Source}");
+                    return;
+                }
                 await HandleWebMessageAsync(args.WebMessageAsJson);
+            };
+
+            core.NavigationCompleted += (_, args) =>
+            {
+                if (!args.IsSuccess)
+                {
+                    _webViewNeedsReloadOnOnline = true;
+                    AgentLogger.Warn($"Dashboard navigation failed ({args.WebErrorStatus}); will auto-reload when online.");
+                }
+                else
+                {
+                    _webViewNeedsReloadOnOnline = false;
+                }
             };
 
             core.NewWindowRequested += (_, args) =>
@@ -225,9 +275,7 @@ internal sealed class MainForm : Form
                 var target = args.Uri;
                 if (string.IsNullOrWhiteSpace(target)) return;
 
-                if (Uri.TryCreate(target, UriKind.Absolute, out var targetUri) &&
-                    Uri.TryCreate(_engine.ServerUrl, UriKind.Absolute, out var serverUri) &&
-                    string.Equals(targetUri.Host, serverUri.Host, StringComparison.OrdinalIgnoreCase))
+                if (IsTrustedServerOrigin(target))
                 {
                     core.Navigate(target);
                 }
@@ -244,6 +292,14 @@ internal sealed class MainForm : Form
             AgentLogger.Warn($"WebView2 init failed: {ex.Message}");
             ShowWebViewFallback(ex.Message);
         }
+    }
+
+    private bool IsTrustedServerOrigin(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return false;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        if (!Uri.TryCreate(_engine.ServerUrl, UriKind.Absolute, out var serverUri)) return false;
+        return string.Equals(uri.Host, serverUri.Host, StringComparison.OrdinalIgnoreCase);
     }
 
     private void ShowWebViewFallback(string errorDetail)
@@ -389,16 +445,16 @@ internal sealed class MainForm : Form
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exitItem);
 
+        _currentTrayIcon = CreateBrandIcon(Color.FromArgb(245, 158, 11));
         _trayIcon = new NotifyIcon
         {
-            Icon = CreateBrandIcon(),
+            Icon = _currentTrayIcon,
             Text = SafeTrayText($"Ozzyl Printing v{AppPaths.AgentVersion}"),
             ContextMenuStrip = menu,
             Visible = true
         };
 
-        _trayIcon.DoubleClick += async (_, _) => await RestoreFromTrayAsync();
-        _trayIcon.MouseClick += async (_, e) =>
+        _trayIcon.MouseUp += async (_, e) =>
         {
             if (e.Button == MouseButtons.Left)
                 await RestoreFromTrayAsync();
@@ -431,9 +487,24 @@ internal sealed class MainForm : Form
         };
         _statusDot.Invalidate();
 
+        if (_lastTrayIconState != snap.State)
+        {
+            _lastTrayIconState = snap.State;
+            var newIcon = CreateBrandIcon(_dotColor);
+            var oldIcon = _currentTrayIcon;
+            _currentTrayIcon = newIcon;
+            _trayIcon.Icon = newIcon;
+            oldIcon?.Dispose();
+        }
+
+        if (snap.State == ConnectionState.Online && _webViewNeedsReloadOnOnline && _webView?.CoreWebView2 != null)
+        {
+            _webViewNeedsReloadOnOnline = false;
+            _webView.CoreWebView2.Navigate($"{_engine.ServerUrl}/?view=dashboard");
+        }
+
         var printerPart = snap.PrinterCount > 0 ? $" · {snap.PrinterCount} প্রিন্টার" : "";
         _statusLabel.Text = $"ওজিল প্রিন্টিং v{AppPaths.AgentVersion} · {snap.StatusText} ({snap.Hostname}{printerPart})";
-        _lastPrintLabel.Left = _statusLabel.Right + 16;
         _lastPrintLabel.Text = snap.IsPaired ? $"সর্বশেষ: {snap.LastPrintText}" : "ডিভাইস ট্যাব থেকে ১-ক্লিকে পেয়ার করুন";
         _pairBtn.Text = snap.IsPaired ? "পুনরায় পেয়ার" : "পেয়ার করুন";
 
@@ -552,6 +623,8 @@ internal sealed class MainForm : Form
             _trayIcon.Dispose();
         }
         catch { }
+        try { _currentTrayIcon?.Dispose(); _currentTrayIcon = null; } catch { }
+        try { _windowIcon?.Dispose(); _windowIcon = null; } catch { }
         try { _engine.Dispose(); } catch { }
     }
 
@@ -625,7 +698,7 @@ internal sealed class MainForm : Form
         return text.Length > 63 ? text[..60] + "..." : text;
     }
 
-    private static Icon CreateBrandIcon()
+    private static Icon CreateBrandIcon(Color bgColor)
     {
         try
         {
@@ -634,18 +707,26 @@ internal sealed class MainForm : Form
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Color.Transparent);
 
-            using var bgBrush = new SolidBrush(Color.FromArgb(13, 122, 95));
+            using var bgBrush = new SolidBrush(bgColor);
             g.FillEllipse(bgBrush, 1, 1, 30, 30);
 
             using var pen = new Pen(Color.White, 3.2f);
             g.DrawEllipse(pen, 8, 8, 16, 16);
 
             var hIcon = bmp.GetHicon();
-            return Icon.FromHandle(hIcon);
+            try
+            {
+                using var tempIcon = Icon.FromHandle(hIcon);
+                return (Icon)tempIcon.Clone();
+            }
+            finally
+            {
+                DestroyIcon(hIcon);
+            }
         }
         catch
         {
-            return SystemIcons.Application;
+            return (Icon)SystemIcons.Application.Clone();
         }
     }
 }

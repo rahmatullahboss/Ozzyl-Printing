@@ -60,7 +60,7 @@ jobs:
             Write-Host "Using default production server URL: https://printing.ozzyl.com"
           }
 
-      - name: Build & publish self-contained Ozzyl Printing Desktop Software (v2.0.0)
+      - name: Build & publish self-contained Ozzyl Printing Desktop Software (v2.0.1)
         shell: pwsh
         run: |
           dotnet publish desktop-app\OzzylPrintingDesktop.csproj `
@@ -111,9 +111,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag || 'agent-latest' }}
-          name: "Ozzyl Printing — Windows Desktop Software (v2.0.0)"
+          name: "Ozzyl Printing — Windows Desktop Software (v2.0.1)"
           body: |
-            ### ওজিল প্রিন্টিং (Ozzyl Printing) — Windows 10/11 (64-bit) পূর্ণাঙ্গ ডেস্কটপ সফটওয়্যার (v2.0.0)
+            ### ওজিল প্রিন্টিং (Ozzyl Printing) — Windows 10/11 (64-bit) পূর্ণাঙ্গ ডেস্কটপ সফটওয়্যার (v2.0.1)
 
             - **Ozzyl-Print-Agent-v1.0.0.exe** — অল-ইন-ওয়ান Windows ডেস্কটপ সফটওয়্যার (সম্পূর্ণ ড্যাশবোর্ড + ব্যাকগ্রাউন্ড অটো-প্রিন্টিং ইঞ্জিন + সিস্টেম ট্রে + ১-ক্লিক পেয়ারিং)।
             - **Ozzyl-Windows-Agent-v1.0.0.zip** — পূর্ণ প্যাকেজ (ডেস্কটপ সফটওয়্যার `.exe`, `SumatraPDF.exe`, এবং ব্যাকআপ CLI স্ক্রিপ্ট)।

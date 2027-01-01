@@ -8,9 +8,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Ozzyl-Print-Agent</AssemblyName>
     <RootNamespace>OzzylPrintingDesktop</RootNamespace>
-    <Version>2.0.0</Version>
-    <AssemblyVersion>2.0.0.0</AssemblyVersion>
-    <FileVersion>2.0.0.0</FileVersion>
+    <Version>2.0.1</Version>
+    <AssemblyVersion>2.0.1.0</AssemblyVersion>
+    <FileVersion>2.0.1.0</FileVersion>
     <Product>Ozzyl Printing</Product>
     <Company>Ozzyl</Company>
     <Description>Ozzyl Printing Desktop Software &amp; Background Print Engine</Description>

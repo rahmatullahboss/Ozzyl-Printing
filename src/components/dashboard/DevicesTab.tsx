@@ -34,7 +34,7 @@ interface DevicesTabProps {
   onOpenBilling: () => void;
 }
 
-const LATEST_AGENT_VERSION = '2.0.0';
+const LATEST_AGENT_VERSION = '2.0.1';
 
 interface OzzylDesktopBridge {
   isDesktop?: boolean;

@@ -68,13 +68,21 @@ internal static class SelfInstaller
             var targetExe = AppPaths.InstalledExePath;
             if (!string.Equals(currentExe, targetExe, StringComparison.OrdinalIgnoreCase))
             {
-                try
+                for (int attempt = 0; attempt < 4; attempt++)
                 {
-                    File.Copy(currentExe, targetExe, overwrite: true);
-                }
-                catch
-                {
-                    // Target might be locked if an older instance is still exiting
+                    try
+                    {
+                        File.Copy(currentExe, targetExe, overwrite: true);
+                        break;
+                    }
+                    catch (IOException) when (attempt < 3)
+                    {
+                        Thread.Sleep(250);
+                    }
+                    catch
+                    {
+                        break;
+                    }
                 }
             }
 
@@ -187,8 +195,14 @@ internal static class SelfInstaller
                 $"taskkill /F /PID {pid} >nul 2>&1",
                 "taskkill /F /IM Ozzyl-Print-Agent.exe >nul 2>&1",
                 "taskkill /F /IM Ozzyl-Print-Agent-v1.0.0.exe >nul 2>&1",
+                "set tries=0",
+                ":retry_move",
                 "timeout /t 1 /nobreak >nul",
-                $"move /Y \"{newExe}\" \"{targetExe}\" >nul",
+                $"move /Y \"{newExe}\" \"{targetExe}\" >nul 2>&1",
+                "if errorlevel 1 (",
+                "  set /a tries+=1",
+                "  if %tries% lss 6 goto retry_move",
+                ")",
                 $"start \"\" \"{targetExe}\"",
                 "del \"%~f0\""
             });

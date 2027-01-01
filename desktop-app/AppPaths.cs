@@ -2,7 +2,7 @@ namespace OzzylPrintingDesktop;
 
 internal static class AppPaths
 {
-    public const string AgentVersion = "2.0.0";
+    public const string AgentVersion = "2.0.1";
     public const string DefaultServerUrl = "https://printing.ozzyl.com";
     public const string SumatraDownloadUrl = "https://www.sumatrapdfreader.org/dl/rel/3.5.2/SumatraPDF-3.5.2-64.zip";
     public const string MutexName = @"Local\OzzylPrintAgent_SingleInstance";

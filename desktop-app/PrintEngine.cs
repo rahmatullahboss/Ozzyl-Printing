@@ -465,11 +465,18 @@ internal sealed class PrintEngine : IDisposable
         catch (Exception ex)
         {
             AgentLogger.Error($"Failed Token #{job.TokenNumber}: {ex.Message}");
+            bool reportedFailure = false;
             try
             {
                 await ReportJobStatusAsync(cfg, job.Id, "failed", ex.Message, ct);
+                reportedFailure = true;
             }
             catch { }
+            // Allow immediate retry from the Dashboard once the server has marked this job failed
+            if (reportedFailure)
+            {
+                _processedJobs.Remove(job.Id);
+            }
             UpdateStatus(ConnectionState.Online, "অনলাইন", $"Ozzyl Printing v{AppPaths.AgentVersion} (অনলাইন)");
         }
         finally
