@@ -1,5 +1,5 @@
 @echo off
-title Ozzyl Printing Agent Installer / Updater v1.1.1
+title Ozzyl Printing Agent Installer / Updater v1.2.0
 set "SERVER_URL=__SERVER_URL__"
 if "%SERVER_URL:~0,2%"=="__" set "SERVER_URL=http://localhost:3000"
 

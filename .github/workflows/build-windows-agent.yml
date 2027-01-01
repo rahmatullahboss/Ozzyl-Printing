@@ -64,10 +64,13 @@ jobs:
             -inputFile dist-agent\ozzyl-agent-build.ps1 `
             -outputFile dist-agent\bundle\Ozzyl-Print-Agent-v1.0.0.exe `
             -noConsole `
+            -noOutput `
+            -noError `
+            -STA `
             -title "Ozzyl Printing Agent" `
             -product "Ozzyl Printing" `
             -company "Ozzyl" `
-            -version "1.0.0.0" `
+            -version "1.2.0.0" `
             -description "Ozzyl Printing Windows QR Print Agent"
           Copy-Item -LiteralPath dist-agent\bundle\Ozzyl-Print-Agent-v1.0.0.exe -Destination dist-agent\Ozzyl-Print-Agent-v1.0.0.exe -Force
 
@@ -100,7 +103,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag || 'agent-latest' }}
-          name: "Ozzyl Printing — Windows Print Agent (v1.0.0)"
+          name: "Ozzyl Printing — Windows Print Agent (v1.2.0)"
           body: |
             ### ওজিল প্রিন্টিং (Ozzyl Printing) — Windows 10/11 (64-bit) এজেন্ট
 
