@@ -42,7 +42,7 @@ export function OrdersTab({
   onUpdateShop,
   onOpenCustomerOrder,
 }: OrdersTabProps) {
-  const [statusTab, setStatusTab] = useState<'all' | OrderStatus>('pending');
+  const [statusTab, setStatusTab] = useState<'all' | OrderStatus>(shop.autoPrint ? 'all' : 'pending');
   const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [expandedCmdId, setExpandedCmdId] = useState<string | null>(null);
@@ -66,13 +66,14 @@ export function OrdersTab({
 
   const filtered = orders.filter((order) => {
     const matchStatus = statusTab === 'all' || order.status === statusTab;
-    const q = search.trim().toLowerCase();
+    const rawQ = search.trim().toLowerCase();
+    const asciiQ = rawQ.replace(/[০-৯]/g, (d) => String(d.charCodeAt(0) - 0x09e6));
     const matchSearch =
-      !q ||
-      String(order.tokenNumber).includes(q) ||
-      order.customerName.toLowerCase().includes(q) ||
-      order.customerPhone.toLowerCase().includes(q) ||
-      order.fileName.toLowerCase().includes(q);
+      !rawQ ||
+      String(order.tokenNumber).includes(asciiQ) ||
+      order.customerName.toLowerCase().includes(rawQ) ||
+      order.customerPhone.toLowerCase().includes(asciiQ) ||
+      order.fileName.toLowerCase().includes(rawQ);
     return matchStatus && matchSearch;
   });
 
@@ -108,25 +109,45 @@ export function OrdersTab({
   };
 
   const handleMarkPaid = async (orderId: string) => {
-    await api.markOrderPaid(orderId);
-    onRefresh();
+    setNotice('');
+    try {
+      await api.markOrderPaid(orderId);
+      onRefresh();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'পেমেন্ট আপডেট করা যায়নি।');
+    }
   };
 
   const handleRetry = async (orderId: string) => {
-    await api.retryOrder(orderId);
-    setNotice('অর্ডারটি পুনরায় প্রিন্টারে পাঠানো হয়েছে।');
-    onRefresh();
+    setNotice('');
+    try {
+      await api.retryOrder(orderId);
+      setNotice('অর্ডারটি পুনরায় প্রিন্টারে পাঠানো হয়েছে।');
+      onRefresh();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'পুনরায় প্রিন্ট শুরু করা যায়নি।');
+    }
   };
 
   const handleSimulateJam = async (orderId: string) => {
-    await api.failOrder(orderId);
-    onRefresh();
+    setNotice('');
+    try {
+      await api.failOrder(orderId);
+      onRefresh();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'স্ট্যাটাস পরিবর্তন করা যায়নি।');
+    }
   };
 
   const handleCancel = async (orderId: string) => {
-    await api.cancelOrder(orderId);
-    setNotice('অর্ডারটি বাতিল করে ফাইল মুছে ফেলা হয়েছে।');
-    onRefresh();
+    setNotice('');
+    try {
+      await api.cancelOrder(orderId);
+      setNotice('অর্ডারটি বাতিল করে ফাইল মুছে ফেলা হয়েছে।');
+      onRefresh();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'অর্ডার বাতিল করা যায়নি।');
+    }
   };
 
   const statusText: Record<OrderStatus, string> = {
