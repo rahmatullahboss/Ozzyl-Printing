@@ -34,6 +34,8 @@ interface DevicesTabProps {
   onOpenBilling: () => void;
 }
 
+const LATEST_AGENT_VERSION = '1.2.2';
+
 function formatShortTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
@@ -227,10 +229,10 @@ export function DevicesTab({
       <div className="bg-white border border-[#0f1f1b]/12 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1 max-w-xl">
           <h3 className="text-[16px] font-bold text-[#0f1f1b] m-0">
-            Ozzyl Printing Windows App (v1.0.0)
+            Ozzyl Printing Windows App (v{LATEST_AGENT_VERSION})
           </h3>
           <p className="text-[13px] text-[#4b5b56] m-0">
-            একটি ফাইল ডাউনলোড করে চালু করলেই সবকিছু অটো ইনস্টল হবে। পেয়ার করতে নিচের ৬ অক্ষরের পেয়ারিং কোড ও সক্রিয় সাবস্ক্রিপশন লাগবে।
+            একটি ফাইল ডাউনলোড করে চালু করলেই সবকিছু অটো ইনস্টল ও Windows Startup-এ যুক্ত হবে। পেয়ার করতে নিচের ৬ অক্ষরের পেয়ারিং কোড ও সক্রিয় সাবস্ক্রিপশন লাগবে।
           </p>
           <div className="text-[13px] font-semibold tabular-nums text-[#0d7a5f] pt-0.5">
             {toBnDigits(licensedDevices)}টির মধ্যে {toBnDigits(activePrintersCount)}টি প্রিন্টার চালু · {formatBdt(MONTHLY_RATE_PER_DEVICE)}/মাস
@@ -242,7 +244,7 @@ export function DevicesTab({
           className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#0d7a5f] text-white hover:bg-[#095f4a] transition-colors font-semibold text-[14px] whitespace-nowrap shrink-0"
         >
           <Download className="w-4 h-4 shrink-0" />
-          <span>Windows অ্যাপ ডাউনলোড (v1.0.0)</span>
+          <span>Windows অ্যাপ ডাউনলোড (v{LATEST_AGENT_VERSION})</span>
         </a>
       </div>
 
@@ -332,8 +334,15 @@ export function DevicesTab({
                           · {pc.isDemo ? 'ডেমো ভার্চুয়াল PC' : 'আসল Windows এজেন্ট'}
                         </span>
                       </div>
-                      <div className="text-[12px] text-[#111318]/60 mt-0.5">
-                        {pc.online ? 'অনলাইন' : 'অফলাইন'} · {pc.osVersion} · এজেন্ট v{pc.agentVersion}
+                      <div className="text-[12px] text-[#111318]/60 mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span>
+                          {pc.online ? 'অনলাইন' : 'অফলাইন'} · {pc.osVersion} · এজেন্ট v{pc.agentVersion}
+                        </span>
+                        {!pc.isDemo && pc.agentVersion !== LATEST_AGENT_VERSION && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-[11px]">
+                            আপডেট আছে (v{LATEST_AGENT_VERSION})
+                          </span>
+                        )}
                       </div>
                       {pc.lastPrintedJob && (
                         <div className="text-[12px] text-[#111318]/65 mt-0.5">

@@ -35,7 +35,7 @@ if ([string]::IsNullOrWhiteSpace($ServerUrl) -or $ServerUrl.StartsWith("__")) {
 }
 $ServerUrl = $ServerUrl.TrimEnd("/")
 
-$AgentVersion = "1.2.1"
+$AgentVersion = "1.2.2"
 $DataDir = Join-Path $env:APPDATA "OzzylPrintAgent"
 $TempJobDir = Join-Path $env:TEMP "OzzylPrintJobs"
 $ConfigPath = Join-Path $DataDir "config.json"
@@ -78,6 +78,30 @@ try {
   }
   if (-not $createdNew) {
     exit 0
+  }
+} catch {}
+
+# 1b. Self-install & Startup/Desktop shortcut sync when launched from a downloaded standalone EXE
+try {
+  $runningExe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+  if ($runningExe -and $runningExe -like "*Ozzyl-Print-Agent*.exe") {
+    $installedExe = Join-Path $DataDir "Ozzyl-Print-Agent.exe"
+    if (-not $runningExe.Equals($installedExe, [System.StringComparison]::OrdinalIgnoreCase)) {
+      Copy-Item -LiteralPath $runningExe -Destination $installedExe -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $installedExe) {
+      $ws = New-Object -ComObject WScript.Shell
+      $deskPath = Join-Path ([Environment]::GetFolderPath('Desktop')) "Ozzyl Printing.lnk"
+      $s1 = $ws.CreateShortcut($deskPath)
+      $s1.TargetPath = $installedExe
+      $s1.WorkingDirectory = $DataDir
+      $s1.Save()
+      $startPath = Join-Path ([Environment]::GetFolderPath('Startup')) "OzzylPrintAgent.lnk"
+      $s2 = $ws.CreateShortcut($startPath)
+      $s2.TargetPath = $installedExe
+      $s2.WorkingDirectory = $DataDir
+      $s2.Save()
+    }
   }
 } catch {}
 
