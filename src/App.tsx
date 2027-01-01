@@ -37,14 +37,23 @@ export default function App() {
       return;
     }
     if (v === 'dashboard' || autostart === '1') {
+      const explicitSlug = params.get('shop');
+      const query = explicitSlug
+        ? { slug: explicitSlug }
+        : autostart === '1'
+          ? { slug: DEMO_SLUG }
+          : undefined;
       api
-        .getShop({ slug: shopParam })
+        .getShop(query)
         .then((res) => {
           setActiveShop(res.shop);
           setView('dashboard');
         })
         .catch(() => {
           setView('public');
+          if (v === 'dashboard') {
+            setLoginOpen(true);
+          }
         });
       return;
     }

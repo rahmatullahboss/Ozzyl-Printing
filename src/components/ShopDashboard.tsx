@@ -82,7 +82,7 @@ export function ShopDashboard({
   const soundEnabledRef = useRef(shop.soundAlert);
   soundEnabledRef.current = shop.soundAlert;
 
-  const refreshAll = useCallback(async () => {
+  const refreshAll = useCallback(async (): Promise<PrintOrder[] | null> => {
     try {
       const [shopRes, ordersRes, devicesRes, billingRes] = await Promise.all([
         api.getShop({ shopId: shop.id }),
@@ -107,8 +107,10 @@ export function ShopDashboard({
         invoices: billingRes.invoices,
       });
       setBillingError('');
+      return ordersRes.orders;
     } catch (err) {
       setBillingError(err instanceof Error ? err.message : 'তথ্য লোড করা যায়নি।');
+      return null;
     }
   }, [shop.id]);
 
@@ -118,34 +120,52 @@ export function ShopDashboard({
     });
   }, [refreshAll]);
 
-  // Real-time SSE stream for instant incoming QR orders + polling fallback for stateless Cloudflare Workers
+  // Real-time SSE stream for instant incoming QR orders + visibility-aware polling fallback for Cloudflare Workers
   useEffect(() => {
     const source = new EventSource(`/api/shop/${shop.id}/stream`);
     let pollTimer: number | null = null;
     let lastKnownOrderIds = new Set<string>();
     let initializedIds = false;
+    let pollingInFlight = false;
+
+    const runPollTick = () => {
+      if (pollingInFlight || document.visibilityState === 'hidden') return;
+      pollingInFlight = true;
+      refreshAll()
+        .then((latestOrders) => {
+          if (!latestOrders) return;
+          if (!initializedIds) {
+            lastKnownOrderIds = new Set(latestOrders.map((o) => o.id));
+            initializedIds = true;
+          } else {
+            const incoming = latestOrders.find(
+              (o) => (o.status === 'pending' || o.status === 'printing') && !lastKnownOrderIds.has(o.id),
+            );
+            if (incoming) {
+              if (soundEnabledRef.current) playNewOrderChime();
+              setLiveToast(`নতুন অর্ডার! টোকেন #${toBnDigits(incoming.tokenNumber)} · ${formatBdt(incoming.totalPrice)}`);
+              setTimeout(() => setLiveToast(null), 5000);
+            }
+            lastKnownOrderIds = new Set(latestOrders.map((o) => o.id));
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          pollingInFlight = false;
+        });
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && pollTimer !== null) {
+        runPollTick();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const startPolling = () => {
       if (pollTimer !== null) return;
-      pollTimer = window.setInterval(() => {
-        api.getOrders(shop.id, 'all')
-          .then((res) => {
-            if (!initializedIds) {
-              lastKnownOrderIds = new Set(res.orders.map((o) => o.id));
-              initializedIds = true;
-            } else {
-              const incoming = res.orders.find((o) => o.status === 'pending' && !lastKnownOrderIds.has(o.id));
-              if (incoming) {
-                if (soundEnabledRef.current) playNewOrderChime();
-                setLiveToast(`নতুন অর্ডার! টোকেন #${toBnDigits(incoming.tokenNumber)} · ${formatBdt(incoming.totalPrice)}`);
-                setTimeout(() => setLiveToast(null), 5000);
-              }
-              lastKnownOrderIds = new Set(res.orders.map((o) => o.id));
-            }
-            refreshAll().catch(() => {});
-          })
-          .catch(() => {});
-      }, 5000);
+      runPollTick();
+      pollTimer = window.setInterval(runPollTick, 5000);
     };
 
     source.addEventListener('connected', (event) => {
@@ -192,6 +212,7 @@ export function ShopDashboard({
 
     return () => {
       source.close();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (pollTimer !== null) window.clearInterval(pollTimer);
     };
   }, [shop.id, refreshAll]);

@@ -80,10 +80,15 @@ export function CustomerPortal({
   const [paperSize, setPaperSize] = useState<PaperSize>('A4');
   const [printSide, setPrintSide] = useState<PrintSide>('single');
   const [copies, setCopies] = useState(1);
-  const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerName, setCustomerName] = useState(() => {
+    try { return localStorage.getItem('ozzyl_customer_name') || ''; } catch { return ''; }
+  });
+  const [customerPhone, setCustomerPhone] = useState(() => {
+    try { return localStorage.getItem('ozzyl_customer_phone') || ''; } catch { return ''; }
+  });
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [bkashTrxId, setBkashTrxId] = useState('');
+  const [readingFile, setReadingFile] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
@@ -124,42 +129,67 @@ export function CustomerPortal({
     };
   }, [shopSlug]);
 
-  // Poll live order tracker
+  // Poll live order tracker (stops automatically once order reaches a terminal state)
   useEffect(() => {
     if (!trackedOrderId) return;
     let active = true;
+    let timer: ReturnType<typeof setInterval> | null = null;
     const poll = () => {
+      if (document.visibilityState === 'hidden') return;
       api
         .getOrder(trackedOrderId)
         .then((res) => {
           if (!active) return;
           setTrackedOrder(res.order);
           setQueueAhead(res.queueAhead);
+          if (
+            res.order.status === 'completed' ||
+            res.order.status === 'failed' ||
+            res.order.status === 'cancelled'
+          ) {
+            if (timer !== null) {
+              clearInterval(timer);
+              timer = null;
+            }
+          }
         })
         .catch(() => {
           // Ignore transient polling failures
         });
     };
     poll();
-    const timer = setInterval(poll, 1800);
+    timer = setInterval(poll, 2000);
     return () => {
       active = false;
-      clearInterval(timer);
+      if (timer !== null) clearInterval(timer);
     };
   }, [trackedOrderId]);
+
+  const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
 
   const handleFileSelected = async (file: File | null) => {
     if (!file) return;
     setFormError('');
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setFormError('ফাইলটি ১২ MB-এর বেশি। অনুগ্রহ করে ১২ MB-এর কম সাইজের PDF বা ছবি আপলোড করুন।');
+      return;
+    }
     setFileName(file.name);
     setFileSizeBytes(file.size);
     setFileMimeType(file.type || 'application/pdf');
     setPageRange('সব');
+    setFileDataUrl(undefined);
+    setReadingFile(true);
 
     const reader = new FileReader();
     reader.onload = () => {
       const result = typeof reader.result === 'string' ? reader.result : undefined;
       setFileDataUrl(result);
+      setReadingFile(false);
+    };
+    reader.onerror = () => {
+      setFormError('ফাইলটি পড়া যায়নি। অনুগ্রহ করে আবার নির্বাচন করুন।');
+      setReadingFile(false);
     };
     reader.readAsDataURL(file);
 
@@ -202,6 +232,10 @@ export function CustomerPortal({
     e.preventDefault();
     if (!shop) return;
     setFormError('');
+    if (readingFile) {
+      setFormError('ফাইলটি এখনো লোড হচ্ছে, অনুগ্রহ করে ১-২ সেকেন্ড অপেক্ষা করুন।');
+      return;
+    }
     if (!fileName) {
       setFormError('প্রথমে একটি PDF বা ছবি ফাইল আপলোড করুন।');
       return;
@@ -210,6 +244,11 @@ export function CustomerPortal({
       setFormError(rangeCheck.error ?? 'সঠিক পৃষ্ঠা রেঞ্জ লিখুন।');
       return;
     }
+
+    try {
+      if (customerName.trim()) localStorage.setItem('ozzyl_customer_name', customerName.trim());
+      if (customerPhone.trim()) localStorage.setItem('ozzyl_customer_phone', customerPhone.trim());
+    } catch {}
 
     setSubmitting(true);
     try {
@@ -232,6 +271,10 @@ export function CustomerPortal({
       setTrackedOrder(res.order);
       setTrackedOrderId(res.order.id);
       setQueueAhead(res.queueAhead);
+      try {
+        const nextUrl = `${window.location.pathname}?view=customer&shop=${encodeURIComponent(shop.slug)}&order=${encodeURIComponent(res.order.id)}`;
+        window.history.replaceState({}, '', nextUrl);
+      } catch {}
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'অর্ডার পাঠানো যায়নি।');
     } finally {
@@ -366,6 +409,10 @@ export function CustomerPortal({
                     setTrackedOrder(null);
                     setFileName('');
                     setFileDataUrl(undefined);
+                    try {
+                      const nextUrl = `${window.location.pathname}?view=customer&shop=${encodeURIComponent(shop.slug)}`;
+                      window.history.replaceState({}, '', nextUrl);
+                    } catch {}
                   }}
                   className="px-5 py-3 bg-[#1a56db] hover:bg-[#1342ab] text-white font-semibold rounded-md cursor-pointer"
                 >
@@ -437,23 +484,25 @@ export function CustomerPortal({
                 )}
               </button>
 
-              <div className="flex flex-wrap items-center gap-2 text-[13px]">
-                <span className="text-[#111318]/60">দ্রুত টেস্ট ফাইল:</span>
-                {SAMPLE_FILES.map((sample) => (
-                  <button
-                    key={sample.name}
-                    type="button"
-                    onClick={() => handlePickSample(sample)}
-                    className={`px-3 py-1.5 rounded-md border font-medium cursor-pointer transition-colors ${
-                      fileName === sample.name
-                        ? 'bg-[#eff6ff] border-[#1a56db] text-[#1a56db]'
-                        : 'bg-white border-[#111318]/15 text-[#111318]/75 hover:border-[#111318]/40'
-                    }`}
-                  >
-                    {sample.label}
-                  </button>
-                ))}
-              </div>
+              {shop.slug === 'demo-print' && (
+                <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                  <span className="text-[#111318]/60">দ্রুত টেস্ট ফাইল:</span>
+                  {SAMPLE_FILES.map((sample) => (
+                    <button
+                      key={sample.name}
+                      type="button"
+                      onClick={() => handlePickSample(sample)}
+                      className={`px-3 py-1.5 rounded-md border font-medium cursor-pointer transition-colors ${
+                        fileName === sample.name
+                          ? 'bg-[#eff6ff] border-[#1a56db] text-[#1a56db]'
+                          : 'bg-white border-[#111318]/15 text-[#111318]/75 hover:border-[#111318]/40'
+                      }`}
+                    >
+                      {sample.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </section>
 
             {/* Step 2: Print Options */}
@@ -685,10 +734,16 @@ export function CustomerPortal({
               </div>
               <button
                 type="submit"
-                disabled={submitting || !acceptingOrders}
+                disabled={submitting || readingFile || !acceptingOrders}
                 className="px-7 py-3.5 text-[16px] font-bold text-[#0f1f1b] bg-[#6ee7b7] hover:bg-[#34d399] disabled:opacity-60 rounded-lg cursor-pointer transition-colors whitespace-nowrap"
               >
-                {!acceptingOrders ? 'সার্ভিস সাময়িকভাবে বন্ধ' : submitting ? 'পাঠানো হচ্ছে...' : 'প্রিন্ট অর্ডার নিশ্চিত করুন'}
+                {!acceptingOrders
+                  ? 'সার্ভিস সাময়িকভাবে বন্ধ'
+                  : readingFile
+                    ? 'ফাইল প্রস্তুত হচ্ছে...'
+                    : submitting
+                      ? 'পাঠানো হচ্ছে...'
+                      : 'প্রিন্ট অর্ডার নিশ্চিত করুন'}
               </button>
             </div>
             </fieldset>
