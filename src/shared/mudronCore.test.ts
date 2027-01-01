@@ -7,14 +7,15 @@ import {
   canTransitionOrderStatus,
   countPdfPagesFromBuffer,
   evaluateSubscriptionAccess,
+  getDhakaTodayStartIso,
   getQueueAheadCount,
   isPairingCodeExpired,
   parsePageRange,
   selectOptimalPrinter,
   toBnDigits,
   validateBdPhone,
-} from './mudronCore';
-import type { AgentComputer, PrintOrder, ShopPricing } from './types';
+} from './mudronCore.ts';
+import type { AgentComputer, PrintOrder, ShopPricing } from './types.ts';
 
 const pricing: ShopPricing = {
   bwA4Single: 3,
@@ -231,5 +232,22 @@ test('addSubscriptionMonths adds calendar months and clamps month-end dates', ()
     addSubscriptionMonths(Date.parse('2028-01-31T08:30:00.000Z'), 1),
     '2028-02-29T08:30:00.000Z',
   );
+});
+
+test('countPdfPagesFromBuffer handles compressed Canva/Word /Pages /Count trees accurately', () => {
+  // Compressed ObjStm PDF: only 1 direct /Type /Page visible, but root /Pages node has /Count 14
+  const compressedPdf = '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 14 >> << /Type /Page >>';
+  assert.equal(countPdfPagesFromBuffer(compressedPdf), 14);
+
+  // Reverse key order (/Count before /Type /Pages)
+  const reversePdf = '<< /Count 9 /Type /Pages >>';
+  assert.equal(countPdfPagesFromBuffer(reversePdf), 9);
+});
+
+test('getDhakaTodayStartIso computes Asia/Dhaka (UTC+6) midnight accurately', () => {
+  // 2027-01-01 01:30 Dhaka time = 2026-12-31T19:30:00Z -> Dhaka midnight is 2026-12-31T18:00:00.000Z
+  assert.equal(getDhakaTodayStartIso(Date.parse('2026-12-31T19:30:00.000Z')), '2026-12-31T18:00:00.000Z');
+  // 2026-12-31 23:30 Dhaka time = 2026-12-31T17:30:00Z -> Dhaka midnight is 2026-12-30T18:00:00.000Z
+  assert.equal(getDhakaTodayStartIso(Date.parse('2026-12-31T17:30:00.000Z')), '2026-12-30T18:00:00.000Z');
 });
 

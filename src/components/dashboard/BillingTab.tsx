@@ -40,6 +40,7 @@ export function BillingTab({
   const [months, setMonths] = useState<1 | 3 | 6 | 12>(3);
   const [applyReferral, setApplyReferral] = useState(referralBalance > 0);
   const [paymentMethod, setPaymentMethod] = useState<'bkash' | 'nagad' | 'card'>('bkash');
+  const [trxIdInput, setTrxIdInput] = useState('');
   const [paying, setPaying] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'error' | 'warning'; text: string } | null>(null);
 
@@ -74,6 +75,13 @@ export function BillingTab({
       });
       return;
     }
+    if (!isDemoShop && trxIdInput.trim().length < 6) {
+      setFeedback({
+        tone: 'warning',
+        text: 'অনুগ্রহ করে 01739-416661 নম্বরে bKash/Nagad Send Money করার পর কমপক্ষে ৬ অক্ষরের TrxID দিন।',
+      });
+      return;
+    }
     setPaying(true);
     setFeedback(null);
     try {
@@ -82,11 +90,22 @@ export function BillingTab({
         months,
         applyReferralCredit: applyReferral && referralBalance > 0,
         paymentMethod,
+        trxId: !isDemoShop ? trxIdInput.trim() : undefined,
       });
-      setFeedback({
-        tone: 'success',
-        text: `পেমেন্ট সম্পন্ন! TrxID: ${res.invoice.trxId} — মেয়াদ ${toBnDigits(months)} মাস বাড়ানো হয়েছে।`,
-      });
+      if (res.pendingApproval) {
+        setTrxIdInput('');
+        setFeedback({
+          tone: 'warning',
+          text:
+            res.message ||
+            `TrxID: ${res.invoice.trxId} জমা হয়েছে! অ্যাডমিন যাচাই করার সাথে সাথে আপনার প্ল্যান সক্রিয় হয়ে যাবে।`,
+        });
+      } else {
+        setFeedback({
+          tone: 'success',
+          text: `পেমেন্ট সম্পন্ন! TrxID: ${res.invoice.trxId} — মেয়াদ ${toBnDigits(months)} মাস বাড়ানো হয়েছে।`,
+        });
+      }
       onRefresh();
     } catch (err) {
       setFeedback({
@@ -323,13 +342,34 @@ export function BillingTab({
                 বর্তমানে {toBnDigits(activePrinters)}টি প্রিন্টার চালু আছে। কম ডিভাইস নিতে আগে ডিভাইস ট্যাব থেকে অতিরিক্ত প্রিন্টার বন্ধ করুন।
               </p>
             )}
+            {!isDemoShop && (
+              <div className="p-3.5 rounded-lg bg-[#ecf7f3] border border-[#0d7a5f]/25 space-y-2.5 text-[13px]">
+                <div className="font-bold text-[#0f1f1b]">ম্যানুয়াল পেমেন্ট নির্দেশনা</div>
+                <p className="m-0 text-[#4b5b56] leading-relaxed">
+                  <strong>01739-416661</strong> নম্বরে ({paymentMethod === 'nagad' ? 'নগদ' : 'বিকাশ'} Personal) <strong>{formatBdt(bill.totalPayable)}</strong> Send Money করে নিচে TrxID দিন। যাচাইয়ের পর প্ল্যান চালু হবে।
+                </p>
+                <input
+                  type="text"
+                  value={trxIdInput}
+                  onChange={(e) => setTrxIdInput(e.target.value)}
+                  placeholder="পেমেন্ট TrxID লিখুন (যেমন: BL84K92P1X)"
+                  aria-label="পেমেন্ট TrxID"
+                  className="w-full px-3 py-2 text-[13px] font-mono bg-white border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
+                />
+              </div>
+            )}
+
             <button
               type="button"
               disabled={paying || downgradeBlocked}
               onClick={handlePay}
               className="w-full mt-2 py-3 text-[15px] font-semibold text-white bg-[#1a56db] hover:bg-[#1342ab] disabled:opacity-60 rounded-md cursor-pointer"
             >
-              {paying ? 'পরিশোধ হচ্ছে...' : `${formatBdt(bill.totalPayable)} পরিশোধ করুন`}
+              {paying
+                ? 'প্রক্রিয়াকরণ হচ্ছে...'
+                : isDemoShop
+                  ? `${formatBdt(bill.totalPayable)} পরিশোধ করুন (ডেমো)`
+                  : `TrxID জমা দিন (${formatBdt(bill.totalPayable)})`}
             </button>
           </div>
         </div>
@@ -347,6 +387,7 @@ export function BillingTab({
                 <th className="py-2.5 px-4">TrxID</th>
                 <th className="py-2.5 px-3">প্ল্যান</th>
                 <th className="py-2.5 px-3">মাধ্যম</th>
+                <th className="py-2.5 px-3">অবস্থা</th>
                 <th className="py-2.5 px-3">তারিখ</th>
                 <th className="py-2.5 px-4 text-right">মোট</th>
               </tr>
@@ -354,7 +395,7 @@ export function BillingTab({
             <tbody className="divide-y divide-[#111318]/8">
               {invoices.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-6 px-4 text-center text-[13px] text-[#111318]/55">
+                  <td colSpan={6} className="py-6 px-4 text-center text-[13px] text-[#111318]/55">
                     এখনো কোনো পেমেন্ট ইতিহাস নেই।
                   </td>
                 </tr>
@@ -366,6 +407,17 @@ export function BillingTab({
                       {toBnDigits(inv.deviceCount)} ডিভাইস · {toBnDigits(inv.months)} মাস
                     </td>
                     <td className="py-3 px-3 uppercase font-mono text-[12px]">{inv.paymentMethod}</td>
+                    <td className="py-3 px-3">
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                          inv.status === 'paid'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200'
+                        }`}
+                      >
+                        {inv.status === 'paid' ? 'পরিশোধিত' : 'যাচাইাধীন'}
+                      </span>
+                    </td>
                     <td className="py-3 px-3 text-[#111318]/65">
                       {new Date(inv.createdAt).toLocaleDateString('bn-BD')}
                     </td>

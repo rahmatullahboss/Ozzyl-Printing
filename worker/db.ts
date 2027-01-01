@@ -1,4 +1,4 @@
-import { evaluateSubscriptionAccess } from '../src/shared/mudronCore.ts';
+import { evaluateSubscriptionAccess, getDhakaTodayStartIso } from '../src/shared/mudronCore.ts';
 import type {
   AgentActivityLog,
   AgentComputer,
@@ -409,34 +409,43 @@ export async function appendAgentLogD1(
 }
 
 export async function buildSummaryD1(db: D1Database, shopId: string): Promise<DashboardSummary> {
-  const [shopRow, orders, computers] = await Promise.all([
+  const todayStartIso = getDhakaTodayStartIso();
+  const [shopRow, orders, computers, todayAgg] = await Promise.all([
     getShopRowById(db, shopId),
     getOrdersForShop(db, shopId),
     getComputersForShop(db, shopId),
+    db
+      .prepare(
+        `SELECT
+          COUNT(CASE WHEN status != 'cancelled' THEN 1 END) AS today_orders,
+          COALESCE(SUM(CASE WHEN payment_status = 'paid' AND status != 'cancelled' THEN total_price ELSE 0 END), 0) AS today_revenue,
+          COALESCE(SUM(CASE WHEN payment_status = 'paid' AND status != 'cancelled' AND payment_method = 'bkash' THEN total_price ELSE 0 END), 0) AS bkash_revenue,
+          COALESCE(SUM(CASE WHEN payment_status = 'paid' AND status != 'cancelled' AND payment_method = 'cash' THEN total_price ELSE 0 END), 0) AS cash_revenue
+         FROM orders
+         WHERE shop_id = ? AND created_at >= ?`,
+      )
+      .bind(shopId, todayStartIso)
+      .first<{
+        today_orders: number | null;
+        today_revenue: number | null;
+        bkash_revenue: number | null;
+        cash_revenue: number | null;
+      }>(),
   ]);
 
   const access = shopRow
     ? evaluateSubscriptionAccess(mapShopRow(shopRow))
     : { active: false, status: 'inactive' as const, daysRemaining: 0 };
 
-  const paidOrders = orders.filter((o) => o.paymentStatus === 'paid' && o.status !== 'cancelled');
-  const todayRevenue = paidOrders.reduce((sum, o) => sum + o.totalPrice, 0);
-  const bkashRevenue = paidOrders
-    .filter((o) => o.paymentMethod === 'bkash')
-    .reduce((sum, o) => sum + o.totalPrice, 0);
-  const cashRevenue = paidOrders
-    .filter((o) => o.paymentMethod === 'cash')
-    .reduce((sum, o) => sum + o.totalPrice, 0);
-
   return {
-    todayOrders: orders.filter((o) => o.status !== 'cancelled').length,
-    todayRevenue,
+    todayOrders: Number(todayAgg?.today_orders ?? 0),
+    todayRevenue: Number(todayAgg?.today_revenue ?? 0),
     pendingCount: orders.filter((o) => o.status === 'pending').length,
     printingCount: orders.filter((o) => o.status === 'printing').length,
     completedCount: orders.filter((o) => o.status === 'completed').length,
     failedCount: orders.filter((o) => o.status === 'failed').length,
-    bkashRevenue,
-    cashRevenue,
+    bkashRevenue: Number(todayAgg?.bkash_revenue ?? 0),
+    cashRevenue: Number(todayAgg?.cash_revenue ?? 0),
     deletedFilesCount: orders.filter((o) => o.fileDeleted).length,
     activePrintersCount: computers.reduce((sum, c) => sum + c.printers.filter((p) => p.enabled).length, 0),
     onlineComputersCount: computers.filter((c) => c.online).length,

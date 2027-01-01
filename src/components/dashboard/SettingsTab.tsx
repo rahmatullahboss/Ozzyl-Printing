@@ -16,11 +16,6 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
   const [bkashEnabled, setBkashEnabled] = useState(shop.bkashEnabled);
   const [cashEnabled, setCashEnabled] = useState(shop.cashEnabled);
   const [bkashNumber, setBkashNumber] = useState(shop.bkashMerchantNumber);
-  const [bkashSandbox, setBkashSandbox] = useState(shop.bkashSandbox !== false);
-  const [bkashAppKey, setBkashAppKey] = useState('');
-  const [bkashAppSecret, setBkashAppSecret] = useState('');
-  const [bkashUsername, setBkashUsername] = useState('');
-  const [bkashPassword, setBkashPassword] = useState('');
   const [pricing, setPricing] = useState(shop.pricing);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
@@ -37,20 +32,11 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
         bkashEnabled,
         cashEnabled,
         bkashMerchantNumber: bkashNumber,
-        bkashSandbox,
         pricing,
       };
-      if (bkashAppKey.trim()) patch.bkashAppKey = bkashAppKey.trim();
-      if (bkashAppSecret.trim()) patch.bkashAppSecret = bkashAppSecret.trim();
-      if (bkashUsername.trim()) patch.bkashUsername = bkashUsername.trim();
-      if (bkashPassword.trim()) patch.bkashPassword = bkashPassword.trim();
 
       await onSave(patch);
-      setBkashAppKey('');
-      setBkashAppSecret('');
-      setBkashUsername('');
-      setBkashPassword('');
-      setSavedMsg('দোকানের সেটিংস, মূল্য তালিকা ও বিকাশ কনফিগারেশন সফলভাবে সংরক্ষিত হয়েছে।');
+      setSavedMsg('দোকানের সেটিংস, মূল্য তালিকা ও পেমেন্ট কনফিগারেশন সফলভাবে সংরক্ষিত হয়েছে।');
     } catch {
       setSavedMsg('সংরক্ষণ করতে সমস্যা হয়েছে।');
     } finally {
@@ -63,11 +49,7 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
     setSavedMsg('');
     try {
       await onSave({ clearBkashCredentials: true });
-      setBkashAppKey('');
-      setBkashAppSecret('');
-      setBkashUsername('');
-      setBkashPassword('');
-      setSavedMsg('এই দোকানের সেভ করা বিকাশ API কী মুছে ফেলা হয়েছে।');
+      setSavedMsg('এই দোকানের পুরোনো বিকাশ API কী মুছে ফেলা হয়েছে।');
     } catch {
       setSavedMsg('বিকাশ কী মুছতে সমস্যা হয়েছে।');
     } finally {
@@ -289,41 +271,28 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
 
         {bkashEnabled && (
           <div className="space-y-4 pt-3 border-t border-[#0f1f1b]/10">
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="bkash-merchant" className="block text-[13px] font-semibold text-[#4b5b56] mb-1">
-                  বিকাশ মার্চেন্ট নম্বর
-                </label>
-                <input
-                  id="bkash-merchant"
-                  type="tel"
-                  value={bkashNumber}
-                  onChange={(e) => setBkashNumber(e.target.value)}
-                  placeholder="017XXXXXXXX"
-                  className="w-full px-3.5 py-2.5 text-[14px] font-mono border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
-                />
-              </div>
-              <div>
-                <label htmlFor="bkash-mode" className="block text-[13px] font-semibold text-[#4b5b56] mb-1">
-                  বিকাশ মোড
-                </label>
-                <select
-                  id="bkash-mode"
-                  value={bkashSandbox ? 'sandbox' : 'live'}
-                  onChange={(e) => setBkashSandbox(e.target.value === 'sandbox')}
-                  className="w-full px-3.5 py-2.5 text-[14px] border border-[#0f1f1b]/20 rounded-md bg-white focus:outline-none focus:border-[#0d7a5f]"
-                >
-                  <option value="sandbox">Sandbox (টেস্ট মোড)</option>
-                  <option value="live">Live (আসল মার্চেন্ট পেমেন্ট)</option>
-                </select>
-              </div>
+            <div>
+              <label htmlFor="bkash-merchant" className="block text-[13px] font-semibold text-[#4b5b56] mb-1">
+                বিকাশ নম্বর (Personal / Merchant)
+              </label>
+              <input
+                id="bkash-merchant"
+                type="tel"
+                value={bkashNumber}
+                onChange={(e) => setBkashNumber(e.target.value)}
+                placeholder="017XXXXXXXX"
+                className="w-full max-w-sm px-3.5 py-2.5 text-[14px] font-mono border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
+              />
+              <p className="text-[12px] text-[#4b5b56] mt-1.5 m-0">
+                কাস্টমার এই নম্বরে টাকা পাঠিয়ে TrxID বা শেষ ৪ ডিজিট দেবেন; আপনি অর্ডার ট্যাবে যাচাই করে এক ক্লিকে প্রিন্ট চালু করবেন।
+              </p>
             </div>
 
-            <div className="p-4 rounded-xl bg-[#f6f8f7] border border-[#0f1f1b]/10 space-y-3">
+            <div className="p-4 rounded-xl bg-[#f6f8f7] border border-[#0f1f1b]/10 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-[13px] font-bold text-[#0f1f1b]">
                   <Lock className="w-4 h-4 text-[#0d7a5f]" />
-                  <span>নিজস্ব bKash Tokenized Checkout API (ঐচ্ছিক)</span>
+                  <span>অটোমেটেড bKash Tokenized Checkout API (শীঘ্রই আসছে)</span>
                 </div>
                 {shop.bkashAppKeyConfigured && (
                   <button
@@ -333,72 +302,13 @@ export function SettingsTab({ shop, onSave }: SettingsTabProps) {
                     className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#b91c1c] hover:underline cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>API কী মুছুন</span>
+                    <span>পুরোনো API কী মুছুন</span>
                   </button>
                 )}
               </div>
               <p className="text-[12px] text-[#4b5b56] m-0">
-                এই তথ্যগুলো আপনার দোকানের জন্য সার্ভারে আলাদা ও সুরক্ষিতভাবে সংরক্ষিত থাকে এবং সেভ করার পর আর স্ক্রিনে দেখানো হয় না। পরিবর্তন করতে না চাইলে ঘরগুলো খালি রাখুন।
+                নিরাপত্তার স্বার্থে এনক্রিপ্টেড মার্চেন্ট API চালুর আগ পর্যন্ত এখানে কোনো API Key বা Password সংরক্ষণ করা হয় না। এখন ম্যানুয়াল TrxID যাচাই সিস্টেম চালু আছে।
               </p>
-
-              <div className="grid sm:grid-cols-2 gap-3 pt-1">
-                <div>
-                  <label htmlFor="bkash-app-key" className="block text-[12px] font-semibold text-[#4b5b56] mb-1">
-                    App Key
-                  </label>
-                  <input
-                    id="bkash-app-key"
-                    type="password"
-                    autoComplete="off"
-                    value={bkashAppKey}
-                    onChange={(e) => setBkashAppKey(e.target.value)}
-                    placeholder={shop.bkashAppKeyConfigured ? 'সংরক্ষিত আছে (বদলাতে নতুন দিন)' : 'bKash App Key লিখুন'}
-                    className="w-full px-3 py-2 text-[13px] font-mono bg-white border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="bkash-app-secret" className="block text-[12px] font-semibold text-[#4b5b56] mb-1">
-                    App Secret
-                  </label>
-                  <input
-                    id="bkash-app-secret"
-                    type="password"
-                    autoComplete="off"
-                    value={bkashAppSecret}
-                    onChange={(e) => setBkashAppSecret(e.target.value)}
-                    placeholder={shop.bkashAppKeyConfigured ? 'সংরক্ষিত আছে (বদলাতে নতুন দিন)' : 'bKash App Secret লিখুন'}
-                    className="w-full px-3 py-2 text-[13px] font-mono bg-white border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="bkash-username" className="block text-[12px] font-semibold text-[#4b5b56] mb-1">
-                    API Username
-                  </label>
-                  <input
-                    id="bkash-username"
-                    type="text"
-                    autoComplete="off"
-                    value={bkashUsername}
-                    onChange={(e) => setBkashUsername(e.target.value)}
-                    placeholder={shop.bkashAppKeyConfigured ? 'সংরক্ষিত আছে' : 'bKash API Username'}
-                    className="w-full px-3 py-2 text-[13px] font-mono bg-white border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="bkash-password" className="block text-[12px] font-semibold text-[#4b5b56] mb-1">
-                    API Password
-                  </label>
-                  <input
-                    id="bkash-password"
-                    type="password"
-                    autoComplete="off"
-                    value={bkashPassword}
-                    onChange={(e) => setBkashPassword(e.target.value)}
-                    placeholder={shop.bkashAppKeyConfigured ? 'সংরক্ষিত আছে' : 'bKash API Password'}
-                    className="w-full px-3 py-2 text-[13px] font-mono bg-white border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
-                  />
-                </div>
-              </div>
             </div>
           </div>
         )}

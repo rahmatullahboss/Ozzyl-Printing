@@ -22,8 +22,7 @@ enabled = true
 [vars]
 GITHUB_RELEASE_TAG = "agent-latest"
 GITHUB_REPO = "rahmatullahboss/Ozzyl-Printing"
-# Optional canonical URL for generated agent scripts:
-# APP_URL = "https://ozzyl-printing.your-subdomain.workers.dev"
+APP_URL = "https://printing.ozzyl.com"
 
 # Primary Database: Cloudflare D1 (SQLite)
 # 1. Run: npx wrangler d1 create print

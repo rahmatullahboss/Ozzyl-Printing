@@ -64,7 +64,7 @@ export function CustomerPortal({
   shopSlug,
   initialOrderId = null,
   onBackHome,
-  onOpenDashboard,
+  onOpenDashboard: _onOpenDashboard,
   onSelectShop,
 }: CustomerPortalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -98,6 +98,7 @@ export function CustomerPortal({
   const [fileMimeType, setFileMimeType] = useState('application/pdf');
   const [fileDataUrl, setFileDataUrl] = useState<string | undefined>(undefined);
   const [totalPdfPages, setTotalPdfPages] = useState(1);
+  const [pagesLocked, setPagesLocked] = useState(false);
   const [pageRange, setPageRange] = useState('সব');
   const [colorMode, setColorMode] = useState<ColorMode>('bw');
   const [paperSize, setPaperSize] = useState<PaperSize>('A4');
@@ -219,11 +220,14 @@ export function CustomerPortal({
         const text = await file.text();
         const detected = countPdfPagesFromBuffer(text);
         setTotalPdfPages(Math.max(1, detected));
+        setPagesLocked(true);
       } catch {
         setTotalPdfPages(1);
+        setPagesLocked(false);
       }
     } else {
       setTotalPdfPages(1);
+      setPagesLocked(true);
     }
   };
 
@@ -233,6 +237,7 @@ export function CustomerPortal({
     setFileSizeBytes(sample.size);
     setFileMimeType('application/pdf');
     setTotalPdfPages(sample.pages);
+    setPagesLocked(true);
     setPageRange('সব');
     setFileDataUrl(undefined);
   };
@@ -263,6 +268,10 @@ export function CustomerPortal({
     }
     if (!rangeCheck.valid) {
       setFormError(rangeCheck.error ?? 'সঠিক পৃষ্ঠা রেঞ্জ লিখুন।');
+      return;
+    }
+    if (paymentMethod === 'bkash' && shop.slug !== 'demo-print' && bkashTrxId.trim().length < 4) {
+      setFormError('বিকাশ পেমেন্টের জন্য TrxID অথবা যে নম্বর থেকে টাকা পাঠিয়েছেন তার শেষ ৪ ডিজিট দিন।');
       return;
     }
 
@@ -327,13 +336,11 @@ export function CustomerPortal({
             </button>
             <OzzylLogo size="sm" onClick={onBackHome} />
           </div>
-          <button
-            type="button"
-            onClick={onOpenDashboard}
-            className="text-[13px] font-semibold text-[#0d7a5f] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            দোকান ড্যাশবোর্ড
-          </button>
+          {shop && (
+            <span className="text-[12px] font-semibold text-[#4b5b56] truncate max-w-[160px] sm:max-w-xs">
+              {shop.name}
+            </span>
+          )}
         </div>
       </header>
 
@@ -370,7 +377,13 @@ export function CustomerPortal({
                     {formatBdt(trackedOrder.totalPrice)}
                   </div>
                   <p className="text-[13px] text-[#111318]/70 m-0">
-                    {trackedOrder.paymentMethod === 'bkash' ? 'বিকাশ পরিশোধিত' : trackedOrder.paymentStatus === 'paid' ? 'ক্যাশ পরিশোধিত' : 'কাউন্টারে ক্যাশ দিন'}
+                    {trackedOrder.paymentMethod === 'bkash'
+                      ? trackedOrder.paymentStatus === 'paid'
+                        ? 'বিকাশ পরিশোধিত'
+                        : `বিকাশ যাচাইাধীন${trackedOrder.bkashTrxId ? ` (${trackedOrder.bkashTrxId})` : ''}`
+                      : trackedOrder.paymentStatus === 'paid'
+                        ? 'ক্যাশ পরিশোধিত'
+                        : 'কাউন্টারে ক্যাশ দিন'}
                   </p>
                 </div>
               </div>
@@ -730,16 +743,23 @@ export function CustomerPortal({
 
                 <div>
                   <label htmlFor="page-count" className="block text-[13px] font-semibold text-[#111318]/75 mb-1.5">
-                    মোট পৃষ্ঠা
+                    মোট পৃষ্ঠা {pagesLocked ? '(স্বয়ংক্রিয়)' : ''}
                   </label>
                   <input
                     id="page-count"
                     type="number"
                     min={1}
                     max={500}
+                    readOnly={pagesLocked}
                     value={totalPdfPages}
-                    onChange={(e) => setTotalPdfPages(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-full px-3 py-2.5 text-[14px] font-mono tabular-nums border border-[#111318]/20 rounded-md"
+                    onChange={(e) => {
+                      if (!pagesLocked) {
+                        setTotalPdfPages(Math.max(1, Number(e.target.value) || 1));
+                      }
+                    }}
+                    className={`w-full px-3 py-2.5 text-[14px] font-mono tabular-nums border border-[#111318]/20 rounded-md ${
+                      pagesLocked ? 'bg-[#f3f4f6] text-[#111318]/75 cursor-not-allowed' : ''
+                    }`}
                   />
                 </div>
 
@@ -852,16 +872,24 @@ export function CustomerPortal({
               {paymentMethod === 'bkash' && (
                 <div>
                   <label htmlFor="bkash-trx" className="block text-[13px] font-semibold text-[#111318]/75 mb-1.5">
-                    বিকাশ TrxID (ঐচ্ছিক — ডেমো মোডে খালি রাখলেও চলবে)
+                    {shop.slug === 'demo-print'
+                      ? 'বিকাশ TrxID (ডেমো মোডে খালি রাখলেও চলবে)'
+                      : 'বিকাশ TrxID বা আপনার বিকাশ নম্বরের শেষ ৪ ডিজিট *'}
                   </label>
                   <input
                     id="bkash-trx"
                     type="text"
+                    required={shop.slug !== 'demo-print'}
                     value={bkashTrxId}
                     onChange={(e) => setBkashTrxId(e.target.value)}
-                    placeholder="যেমন: BL84K92P1X"
+                    placeholder="যেমন: BL84K92P1X অথবা 6661"
                     className="w-full px-3.5 py-2.5 text-[14px] font-mono border border-[#111318]/20 rounded-md"
                   />
+                  {shop.slug !== 'demo-print' && (
+                    <p className="text-[12px] text-[#4b5b56] mt-1 m-0">
+                      উপরের বিকাশ নম্বরে {formatBdt(effectivePrice.totalPrice)} পাঠিয়ে TrxID দিন। দোকানদার যাচাই করে প্রিন্ট চালু করবেন।
+                    </p>
+                  )}
                 </div>
               )}
             </section>

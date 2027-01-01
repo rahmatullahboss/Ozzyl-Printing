@@ -303,11 +303,19 @@ export function ShopDashboard({
           })}
         </nav>
 
-        <div className="p-4 border-t border-[#111318]/10 space-y-3">
+        <div className="p-4 border-t border-[#111318]/10 space-y-2.5">
           <div className="text-[13px]">
             <div className="font-bold text-[#111318] truncate">{shop.ownerName}</div>
             <div className="text-[#111318]/55 truncate font-mono text-[11px]">{shop.ownerEmail}</div>
           </div>
+          <a
+            href={`https://wa.me/8801739416661?text=${encodeURIComponent(`আসসালামু আলাইকুম, Ozzyl Printing ড্যাশবোর্ড (${shop.name}) নিয়ে সাহায্য লাগবে।`)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md bg-[#ecf7f3] border border-[#0d7a5f]/25 text-[12px] font-semibold text-[#0d7a5f] hover:bg-[#d1fae5] transition-colors"
+          >
+            <span>WhatsApp সাপোর্ট</span>
+          </a>
           <button
             type="button"
             onClick={() => {
@@ -533,6 +541,7 @@ export function ShopDashboard({
             <DevicesTab
               shopId={shop.id}
               shopName={shop.name}
+              isDemoShop={shop.slug === 'demo-print'}
               computers={computers}
               agentLogs={agentLogs}
               licensedDevices={billing?.licensedDevices ?? shop.licensedDevices}

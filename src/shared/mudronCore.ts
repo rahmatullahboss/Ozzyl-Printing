@@ -364,15 +364,53 @@ export function getQueueAheadCount(order: PrintOrder, allOrders: PrintOrder[]): 
   ).length;
 }
 
+export function getDhakaTodayStartIso(nowMs: number = Date.now()): string {
+  const DHAKA_OFFSET_MS = 6 * 60 * 60 * 1000;
+  const dhakaDate = new Date(nowMs + DHAKA_OFFSET_MS);
+  const startOfDhakaDayUtcMs =
+    Date.UTC(dhakaDate.getUTCFullYear(), dhakaDate.getUTCMonth(), dhakaDate.getUTCDate()) - DHAKA_OFFSET_MS;
+  return new Date(startOfDhakaDayUtcMs).toISOString();
+}
+
 export function countPdfPagesFromBuffer(content: string): number {
-  const matches = content.match(/\/Type\s*\/Page\b(?!s)/g);
-  if (matches && matches.length > 0) {
-    return Math.min(500, matches.length);
+  const directMatches = content.match(/\/Type\s*\/Page\b(?!s)/g);
+  const directCount = directMatches ? directMatches.length : 0;
+
+  let maxTreeCount = 0;
+  const pagesTreeRegex = /\/Type\s*\/Pages\b[\s\S]{0,400}?\/Count\s+(\d+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = pagesTreeRegex.exec(content)) !== null) {
+    const parsed = Number(m[1]);
+    if (Number.isFinite(parsed) && parsed > maxTreeCount && parsed <= 5000) {
+      maxTreeCount = parsed;
+    }
   }
-  const countMatch = content.match(/\/Count\s+(\d+)/);
-  if (countMatch) {
-    const parsed = Number(countMatch[1]);
-    if (Number.isFinite(parsed) && parsed > 0) return Math.min(500, parsed);
+
+  // Fallback for PDFs where /Count appears before /Type /Pages in the dictionary
+  if (maxTreeCount === 0) {
+    const reversePagesRegex = /\/Count\s+(\d+)[\s\S]{0,200}?\/Type\s*\/Pages\b/g;
+    while ((m = reversePagesRegex.exec(content)) !== null) {
+      const parsed = Number(m[1]);
+      if (Number.isFinite(parsed) && parsed > maxTreeCount && parsed <= 5000) {
+        maxTreeCount = parsed;
+      }
+    }
+  }
+
+  let fallbackCount = 0;
+  if (maxTreeCount === 0 && directCount === 0) {
+    const anyCountRegex = /\/Count\s+(\d+)/g;
+    while ((m = anyCountRegex.exec(content)) !== null) {
+      const parsed = Number(m[1]);
+      if (Number.isFinite(parsed) && parsed > fallbackCount && parsed <= 5000) {
+        fallbackCount = parsed;
+      }
+    }
+  }
+
+  const best = Math.max(maxTreeCount, directCount, fallbackCount);
+  if (best > 0) {
+    return Math.min(500, best);
   }
   return 1;
 }

@@ -44,6 +44,14 @@ export function PublicFooter({ onNavigate }: PublicFooterProps) {
             <button type="button" onClick={() => onNavigate('privacy')} className="hover:text-white cursor-pointer whitespace-nowrap">
               গোপনীয়তা নীতি
             </button>
+            <a
+              href="https://wa.me/8801739416661?text=%E0%A6%86%E0%A6%B8%E0%A6%B8%E0%A6%BE%E0%A6%B2%E0%A6%BE%E0%A6%AE%E0%A7%81%20%E0%A6%86%E0%A6%B2%E0%A6%BE%E0%A6%87%E0%A6%95%E0%A7%81%E0%A6%AE%2C%20Ozzyl%20Printing%20%E0%A6%B8%E0%A6%AE%E0%A7%8D%E0%A6%AA%E0%A6%B0%E0%A7%8D%E0%A6%95%E0%A7%87%20%E0%A6%B8%E0%A6%BE%E0%A6%B9%E0%A6%BE%E0%A6%AF%E0%A7%8D%E0%A6%AF%20%E0%A6%B2%E0%A6%BE%E0%A6%97%E0%A6%AC%E0%A7%87%E0%A5%A4"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[#6ee7b7] hover:text-white font-semibold whitespace-nowrap"
+            >
+              WhatsApp সাপোর্ট (01739-416661)
+            </a>
           </nav>
           <p className="m-0">© ওজিল প্রিন্টিং (Ozzyl Printing) · ওজিলের একটি সেবা</p>
         </div>

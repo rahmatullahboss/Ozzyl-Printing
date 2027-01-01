@@ -54,6 +54,8 @@ export interface WorkerEnv {
   APP_URL?: string;
   GITHUB_REPO?: string;
   GITHUB_RELEASE_TAG?: string;
+  ADMIN_SECRET?: string;
+  SUPPORT_WHATSAPP?: string;
   BKASH_BASE_URL?: string;
   BKASH_APP_KEY?: string;
   BKASH_APP_SECRET?: string;

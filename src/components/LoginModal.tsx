@@ -11,9 +11,11 @@ interface LoginModalProps {
 }
 
 export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) {
-  const [mode, setMode] = useState<'login' | 'setup'>('login');
+  const [mode, setMode] = useState<'login' | 'setup' | 'forgot'>('login');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [forgotIdentifier, setForgotIdentifier] = useState('');
+  const [forgotResult, setForgotResult] = useState<{ message: string; whatsapp: string } | null>(null);
   const [shopName, setShopName] = useState('');
   const [ownerName, setOwnerName] = useState('');
   const [email, setEmail] = useState('');
@@ -50,6 +52,24 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
       onAuthenticated(res.shop, res.summary);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setForgotResult(null);
+    setLoading(true);
+    try {
+      const res = await api.forgotPassword(forgotIdentifier.trim());
+      setForgotResult({
+        message: res.message,
+        whatsapp: res.supportWhatsapp || '8801739416661',
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'অনুরোধ পাঠানো যায়নি।');
     } finally {
       setLoading(false);
     }
@@ -99,14 +119,21 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
         </div>
 
         <h2 id="login-dialog-title" className="text-[22px] font-bold text-[#0f1f1b] m-0">
-          {mode === 'login' ? 'দোকান মালিক লগইন' : 'নতুন দোকান সেটআপ করুন'}
+          {mode === 'login'
+            ? 'দোকান মালিক লগইন'
+            : mode === 'forgot'
+              ? 'পাসওয়ার্ড রিসেট করুন'
+              : 'নতুন দোকান সেটআপ করুন'}
         </h2>
         <p className="text-[14px] text-[#4b5b56] mt-1 mb-5">
           {mode === 'login'
             ? 'ইমেইল/মোবাইল ও পাসওয়ার্ড দিয়ে লগইন করুন অথবা এক ক্লিকে ডেমো দেখুন।'
-            : 'প্রথম ১৪ দিন সম্পূর্ণ ফ্রি — কোনো কার্ড বা অগ্রিম পেমেন্ট লাগবে না।'}
+            : mode === 'forgot'
+              ? 'আপনার দোকানের ইমেইল বা মোবাইল নম্বর দিন — দ্রুত যাচাই করে নতুন পাসওয়ার্ড সেট করে দেওয়া হবে।'
+              : 'প্রথম ১৪ দিন সম্পূর্ণ ফ্রি — কোনো কার্ড বা অগ্রিম পেমেন্ট লাগবে না।'}
         </p>
 
+        {mode !== 'forgot' && (
         <div className="grid grid-cols-2 gap-1 p-1 bg-[#f0f4f2] rounded-lg mb-5">
           <button
             type="button"
@@ -133,6 +160,7 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
             নতুন দোকান
           </button>
         </div>
+        )}
 
         {error && (
           <div role="alert" className="mb-4 p-3 rounded-lg bg-[#fef2f2] border border-[#dc2626]/30 text-[13px] font-medium text-[#b91c1c]">
@@ -158,9 +186,23 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
                 />
               </div>
               <div>
-                <label htmlFor="login-password" className="block text-[13px] font-semibold text-[#0f1f1b] mb-1">
-                  পাসওয়ার্ড
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label htmlFor="login-password" className="block text-[13px] font-semibold text-[#0f1f1b]">
+                    পাসওয়ার্ড
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('forgot');
+                      setForgotIdentifier(loginEmail);
+                      setForgotResult(null);
+                      setError('');
+                    }}
+                    className="text-[12px] font-semibold text-[#0d7a5f] hover:underline cursor-pointer"
+                  >
+                    পাসওয়ার্ড ভুলে গেছেন?
+                  </button>
+                </div>
                 <input
                   id="login-password"
                   type="password"
@@ -200,6 +242,68 @@ export function LoginModal({ open, onClose, onAuthenticated }: LoginModalProps) 
                 ডেমো ঢুকুন
               </button>
             </div>
+          </div>
+        ) : mode === 'forgot' ? (
+          <div className="space-y-4">
+            {forgotResult ? (
+              <div className="space-y-3">
+                <div className="p-3.5 rounded-lg bg-[#ecf7f3] border border-[#0d7a5f]/30 text-[13px] text-[#0f1f1b] leading-relaxed">
+                  {forgotResult.message}
+                </div>
+                <a
+                  href={`https://wa.me/${forgotResult.whatsapp}?text=${encodeURIComponent(`আসসালামু আলাইকুম, Ozzyl Printing পাসওয়ার্ড রিসেট করতে চাই। আমার ইমেইল/মোবাইল: ${forgotIdentifier}`)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full inline-flex items-center justify-center py-2.5 px-4 text-[14px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] rounded-lg transition-colors"
+                >
+                  WhatsApp সাপোর্টে মেসেজ দিন (01739-416661)
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setForgotResult(null);
+                  }}
+                  className="w-full py-2 text-[13px] font-semibold text-[#4b5b56] hover:text-[#0f1f1b] cursor-pointer"
+                >
+                  ← লগইন পেজে ফিরুন
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleForgotPassword} className="space-y-3">
+                <div>
+                  <label htmlFor="forgot-identifier" className="block text-[13px] font-semibold text-[#0f1f1b] mb-1">
+                    নিবন্ধিত ইমেইল বা মোবাইল নম্বর
+                  </label>
+                  <input
+                    id="forgot-identifier"
+                    type="text"
+                    required
+                    value={forgotIdentifier}
+                    onChange={(e) => setForgotIdentifier(e.target.value)}
+                    placeholder="shop@example.com বা 017XXXXXXXX"
+                    className="w-full px-3.5 py-2.5 text-[14px] border border-[#0f1f1b]/20 rounded-md focus:outline-none focus:border-[#0d7a5f]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full py-2.5 px-4 text-[15px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] disabled:opacity-60 rounded-lg cursor-pointer transition-colors"
+                >
+                  {loading ? 'পাঠানো হচ্ছে...' : 'রিসেট অনুরোধ পাঠান'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setError('');
+                  }}
+                  className="w-full py-2 text-[13px] font-semibold text-[#4b5b56] hover:text-[#0f1f1b] cursor-pointer"
+                >
+                  ← লগইনে ফিরে যান
+                </button>
+              </form>
+            )}
           </div>
         ) : (
           <form onSubmit={handleCreateShop} className="space-y-3">

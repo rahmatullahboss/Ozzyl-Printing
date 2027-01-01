@@ -24,6 +24,7 @@ import { api } from '../../utils/api.ts';
 interface DevicesTabProps {
   shopId: string;
   shopName: string;
+  isDemoShop?: boolean;
   computers: AgentComputer[];
   agentLogs: AgentActivityLog[];
   licensedDevices: number;
@@ -66,6 +67,7 @@ function formatShortTime(iso: string): string {
 export function DevicesTab({
   shopId,
   shopName,
+  isDemoShop = false,
   computers,
   agentLogs,
   licensedDevices,
@@ -363,22 +365,26 @@ export function DevicesTab({
           )}
 
           <div className="flex flex-wrap items-center gap-3">
-            <input
-              type="text"
-              value={pairHostname}
-              onChange={(e) => setPairHostname(e.target.value)}
-              placeholder="কম্পিউটারের নাম"
-              aria-label="কম্পিউটারের নাম"
-              className="px-3.5 py-2 text-[14px] font-mono bg-white border border-[#111318]/20 rounded-md"
-            />
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleSimulatePair}
-              className="px-4 py-2 text-[14px] font-semibold text-white bg-[#111318] hover:bg-[#111318]/90 rounded-md cursor-pointer"
-            >
-              ডেমো টেস্ট PC যুক্ত করুন
-            </button>
+            {isDemoShop && (
+              <>
+                <input
+                  type="text"
+                  value={pairHostname}
+                  onChange={(e) => setPairHostname(e.target.value)}
+                  placeholder="কম্পিউটারের নাম"
+                  aria-label="কম্পিউটারের নাম"
+                  className="px-3.5 py-2 text-[14px] font-mono bg-white border border-[#111318]/20 rounded-md"
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleSimulatePair}
+                  className="px-4 py-2 text-[14px] font-semibold text-white bg-[#111318] hover:bg-[#111318]/90 rounded-md cursor-pointer"
+                >
+                  ডেমো টেস্ট PC যুক্ত করুন
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setShowPairModal(false)}

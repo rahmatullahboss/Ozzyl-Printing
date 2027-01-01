@@ -75,6 +75,12 @@ export const api = {
     }
   },
 
+  forgotPassword: (identifier: string) =>
+    requestJson<{ ok: boolean; message: string; supportWhatsapp: string }>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ identifier }),
+    }),
+
   getShop: (params?: { slug?: string; shopId?: string }) => {
     const qs = new URLSearchParams();
     if (params?.slug) qs.set('slug', params.slug);
@@ -212,9 +218,16 @@ export const api = {
       months: 1 | 3 | 6 | 12;
       applyReferralCredit: boolean;
       paymentMethod: 'bkash' | 'nagad' | 'card';
+      trxId?: string;
     },
   ) =>
-    requestJson<{ invoice: BillingInvoice; shop: Shop; summary: DashboardSummary }>(
+    requestJson<{
+      invoice: BillingInvoice;
+      shop: Shop;
+      summary: DashboardSummary;
+      pendingApproval?: boolean;
+      message?: string;
+    }>(
       `/api/shop/${shopId}/billing/pay`,
       { method: 'POST', body: JSON.stringify(payload) },
     ),

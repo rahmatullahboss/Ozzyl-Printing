@@ -434,8 +434,8 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       if (!validateBdPhone(phone)) {
         return json({ error: 'সঠিক বাংলাদেশি মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)।' }, 400);
       }
-      if (password && password.length < 6) {
-        return json({ error: 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' }, 400);
+      if (!password || password.length < 6) {
+        return json({ error: 'কমপক্ষে ৬ অক্ষরের নিরাপদ পাসওয়ার্ড দিন।' }, 400);
       }
 
       let slug = body.slug?.trim() ? slugifyShopName(body.slug.trim()) : slugifyShopName(shopName);
@@ -551,6 +551,110 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       200,
       { 'Set-Cookie': buildSessionCookie(req, sessionToken, Math.floor(SESSION_TTL_MS / 1000)) },
     );
+  }
+
+  if (method === 'POST' && path === '/api/auth/forgot-password') {
+    const body = await readJson<{ identifier?: string }>(req);
+    const identifier = body.identifier?.trim() ?? '';
+    if (!identifier) {
+      return json({ error: 'আপনার ইমেইল বা মোবাইল নম্বর দিন।' }, 400);
+    }
+    const shopRow = await getShopRowByIdentifier(env.DB, identifier);
+    if (shopRow) {
+      await appendAgentLogD1(env.DB, {
+        shopId: shopRow.id,
+        hostname: 'AUTH',
+        level: 'info',
+        message: `পাসওয়ার্ড রিসেট অনুরোধ পাওয়া গেছে (${identifier})।`,
+      });
+    }
+    return json({
+      ok: true,
+      supportWhatsapp: env.SUPPORT_WHATSAPP || '8801739416661',
+      message:
+        'আপনার রিসেট অনুরোধ নথিভুক্ত হয়েছে। দ্রুত অ্যাকাউন্ট যাচাই ও নতুন পাসওয়ার্ড পেতে নিচের WhatsApp বাটনে আমাদের সাপোর্টে মেসেজ দিন।',
+    });
+  }
+
+  const adminResetPwMatch = path.match(/^\/api\/admin\/shops\/([^/]+)\/reset-password$/);
+  if (method === 'POST' && adminResetPwMatch) {
+    if (!env.ADMIN_SECRET) {
+      return json({ error: 'ADMIN_SECRET কনফিগার করা হয়নি।' }, 503);
+    }
+    const token = extractBearerToken(req);
+    if (!token || !timingSafeEqualStr(token, env.ADMIN_SECRET)) {
+      return json({ error: 'অ্যাডমিন অনুমোদন সঠিক নয়।' }, 401);
+    }
+    const shopId = adminResetPwMatch[1];
+    const shopRow = await getShopRowById(env.DB, shopId);
+    if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
+    const body = await readJson<{ newPassword?: string }>(req);
+    const newPassword = body.newPassword?.trim() ?? '';
+    if (newPassword.length < 6) {
+      return json({ error: 'নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' }, 400);
+    }
+    const hashed = await hashPassword(newPassword);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE shops SET password_hash = ?, password_salt = ? WHERE id = ?').bind(
+        hashed.hash,
+        hashed.salt,
+        shopId,
+      ),
+      env.DB.prepare('DELETE FROM sessions WHERE shop_id = ?').bind(shopId),
+    ]);
+    await appendAgentLogD1(env.DB, {
+      shopId,
+      hostname: 'ADMIN',
+      level: 'info',
+      message: 'অ্যাডমিনের মাধ্যমে পাসওয়ার্ড রিসেট সম্পন্ন হয়েছে এবং পুরোনো সেশন বাতিল করা হয়েছে।',
+    });
+    return json({ ok: true, shopId });
+  }
+
+  const adminApproveInvMatch = path.match(/^\/api\/admin\/invoices\/([^/]+)\/approve$/);
+  if (method === 'POST' && adminApproveInvMatch) {
+    if (!env.ADMIN_SECRET) {
+      return json({ error: 'ADMIN_SECRET কনফিগার করা হয়নি।' }, 503);
+    }
+    const token = extractBearerToken(req);
+    if (!token || !timingSafeEqualStr(token, env.ADMIN_SECRET)) {
+      return json({ error: 'অ্যাডমিন অনুমোদন সঠিক নয়।' }, 401);
+    }
+    const invoiceId = adminApproveInvMatch[1];
+    const invRow = await env.DB.prepare('SELECT * FROM invoices WHERE id = ? LIMIT 1')
+      .bind(invoiceId)
+      .first<Parameters<typeof mapInvoiceRow>[0]>();
+    if (!invRow) return json({ error: 'ইনভয়েস পাওয়া যায়নি।' }, 404);
+    if (invRow.status === 'paid') return json({ error: 'এই ইনভয়েসটি ইতিমধ্যে অনুমোদিত হয়েছে।' }, 409);
+
+    const shopRow = await getShopRowById(env.DB, invRow.shop_id);
+    if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
+    const shop = mapShopRow(shopRow);
+
+    const newReferral = Math.max(0, shop.referralBalance - Number(invRow.referral_credit_used || 0));
+    const currentEnd = Math.max(Date.now(), new Date(shop.subscriptionEndsAt).getTime());
+    const newEnd = addSubscriptionMonths(currentEnd, invRow.months as 1 | 3 | 6 | 12);
+
+    await env.DB.batch([
+      env.DB.prepare("UPDATE invoices SET status = 'paid' WHERE id = ?").bind(invoiceId),
+      env.DB.prepare(
+        'UPDATE shops SET subscription_status = ?, licensed_devices = ?, referral_balance = ?, subscription_ends_at = ? WHERE id = ?',
+      ).bind('active', invRow.device_count, newReferral, newEnd, shop.id),
+    ]);
+
+    await appendAgentLogD1(env.DB, {
+      shopId: shop.id,
+      hostname: 'BILLING',
+      level: 'success',
+      message: `পেমেন্ট অনুমোদিত (${invRow.device_count}টি ডিভাইস · ${invRow.months} মাস · TrxID ${invRow.trx_id}) — সাবস্ক্রিপশন সক্রিয়।`,
+    });
+
+    const updatedShop = await getShopRowById(env.DB, shop.id);
+    return json({
+      ok: true,
+      invoice: { ...mapInvoiceRow(invRow), status: 'paid' as const },
+      shop: mapShopRow(updatedShop!),
+    });
   }
 
   if (method === 'POST' && path === '/api/auth/logout') {
@@ -750,6 +854,15 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       }
     }
 
+    const isDemoShop = shop.slug === 'demo-print';
+    const rawBkashTrx = body.bkashTrxId?.trim() ?? '';
+    if (paymentMethod === 'bkash' && !isDemoShop && rawBkashTrx.length < 4) {
+      return json(
+        { error: 'বিকাশ পেমেন্টের জন্য TrxID অথবা যে নম্বর থেকে টাকা পাঠিয়েছেন তার শেষ ৪ ডিজিট দিন।' },
+        400,
+      );
+    }
+
     const tempOrder: PrintOrder = {
       id: orderId,
       shopId: shop.id,
@@ -772,10 +885,10 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       unitPrice: priceResult.unitPrice,
       totalPrice: priceResult.totalPrice,
       paymentMethod,
-      paymentStatus: paymentMethod === 'bkash' ? 'paid' : 'unpaid',
+      paymentStatus: paymentMethod === 'bkash' && isDemoShop ? 'paid' : 'unpaid',
       bkashTrxId:
         paymentMethod === 'bkash'
-          ? body.bkashTrxId?.trim() || `BK${randomHexToken(4).toUpperCase()}`
+          ? rawBkashTrx || (isDemoShop ? `BK${randomHexToken(4).toUpperCase()}` : undefined)
           : undefined,
       status: 'pending',
       assignedComputerId: route?.computerId,
@@ -841,7 +954,8 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       message: `নতুন অর্ডার #${tokenNumber} (${fileName})${fileSha256 ? ' · SHA-256 সংরক্ষিত' : ''} কিউতে যুক্ত হয়েছে।`,
     });
 
-    if (shop.autoPrint) {
+    const isUnverifiedBkash = tempOrder.paymentMethod === 'bkash' && tempOrder.paymentStatus !== 'paid';
+    if (shop.autoPrint && !isUnverifiedBkash) {
       await dispatchOrderPrint(env, tempOrder.id);
     }
 
@@ -909,27 +1023,13 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       typeof body.bkashMerchantNumber === 'string' ? body.bkashMerchantNumber.trim() : shop.bkashMerchantNumber;
     const bkashSandbox = typeof body.bkashSandbox === 'boolean' ? body.bkashSandbox : shop.bkashSandbox !== false;
 
+    // Plaintext bKash API credentials are disabled until encrypted merchant checkout is enabled;
+    // only allow clearing any legacy stored keys.
     const clearCreds = Boolean(body.clearBkashCredentials);
-    const nextAppKey = clearCreds
-      ? null
-      : typeof body.bkashAppKey === 'string' && body.bkashAppKey.trim()
-        ? body.bkashAppKey.trim()
-        : (shopRow.bkash_app_key ?? null);
-    const nextAppSecret = clearCreds
-      ? null
-      : typeof body.bkashAppSecret === 'string' && body.bkashAppSecret.trim()
-        ? body.bkashAppSecret.trim()
-        : (shopRow.bkash_app_secret ?? null);
-    const nextUsername = clearCreds
-      ? null
-      : typeof body.bkashUsername === 'string' && body.bkashUsername.trim()
-        ? body.bkashUsername.trim()
-        : (shopRow.bkash_username ?? null);
-    const nextPassword = clearCreds
-      ? null
-      : typeof body.bkashPassword === 'string' && body.bkashPassword.trim()
-        ? body.bkashPassword.trim()
-        : (shopRow.bkash_password ?? null);
+    const nextAppKey = clearCreds ? null : (shopRow.bkash_app_key ?? null);
+    const nextAppSecret = clearCreds ? null : (shopRow.bkash_app_secret ?? null);
+    const nextUsername = clearCreds ? null : (shopRow.bkash_username ?? null);
+    const nextPassword = clearCreds ? null : (shopRow.bkash_password ?? null);
     const bkashConfigured = Boolean(nextAppKey && nextAppSecret);
 
     const sanitizeMultipliers = (
@@ -1056,6 +1156,12 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
 
     if (action === 'mark-paid') {
       await env.DB.prepare('UPDATE orders SET payment_status = ? WHERE id = ?').bind('paid', orderId).run();
+      if (orderRow.status === 'pending' && orderRow.payment_method === 'bkash') {
+        const shopRow = await getShopRowById(env.DB, orderRow.shop_id);
+        if (shopRow && shopRow.auto_print === 1) {
+          await dispatchOrderPrint(env, orderId);
+        }
+      }
     } else if (action === 'retry') {
       const body = await readJson<{ computerId?: string; printerId?: string }>(req);
       const shopRow = await getShopRowById(env.DB, orderRow.shop_id);
@@ -1688,6 +1794,7 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       months?: 1 | 3 | 6 | 12;
       applyReferralCredit?: boolean;
       paymentMethod?: 'bkash' | 'nagad' | 'card';
+      trxId?: string;
     }>(req);
 
     const months: 1 | 3 | 6 | 12 =
@@ -1715,10 +1822,84 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       applyReferralCredit: Boolean(body.applyReferralCredit),
     });
 
-    const invoiceId = `inv-${Date.now().toString().slice(-6)}`;
-    const trxId = `OZL${randomHexToken(4).toUpperCase()}`;
+    const isDemoShop = shop.slug === 'demo-print';
     const paymentMethod = body.paymentMethod === 'nagad' || body.paymentMethod === 'card' ? body.paymentMethod : 'bkash';
+    const invoiceId = `inv-${Date.now().toString().slice(-6)}-${randomHexToken(2)}`;
     const createdAt = new Date().toISOString();
+
+    if (!isDemoShop) {
+      const submittedTrxId = (body.trxId?.trim().toUpperCase() ?? '').replace(/[^A-Z0-9_-]/g, '');
+      if (submittedTrxId.length < 6) {
+        return json(
+          { error: 'অনুগ্রহ করে bKash/Nagad Send Money করার পর কমপক্ষে ৬ অক্ষরের সঠিক TrxID দিন।' },
+          400,
+        );
+      }
+      const duplicate = await env.DB.prepare('SELECT id FROM invoices WHERE upper(trx_id) = ? LIMIT 1')
+        .bind(submittedTrxId)
+        .first();
+      if (duplicate) {
+        return json({ error: 'এই TrxID ইতিমধ্যে জমা দেওয়া হয়েছে। অনুগ্রহ করে সঠিক TrxID যাচাই করুন।' }, 409);
+      }
+
+      await env.DB.prepare(
+        `INSERT INTO invoices (
+          id, shop_id, months, device_count, rate_per_device,
+          subtotal, term_discount_amount, referral_credit_used, total_payable,
+          payment_method, trx_id, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      )
+        .bind(
+          invoiceId,
+          shopId,
+          months,
+          deviceCount,
+          MONTHLY_RATE_PER_DEVICE,
+          bill.subtotal,
+          bill.termDiscountAmount,
+          bill.referralCreditUsed,
+          bill.totalPayable,
+          paymentMethod,
+          submittedTrxId,
+          createdAt,
+        )
+        .run();
+
+      await appendAgentLogD1(env.DB, {
+        shopId,
+        hostname: 'BILLING',
+        level: 'info',
+        message: `পেমেন্ট TrxID জমা হয়েছে (${deviceCount}টি ডিভাইস · ${months} মাস · TrxID ${submittedTrxId}) — অ্যাডমিন যাচাইাধীন।`,
+      });
+
+      const invoice = {
+        id: invoiceId,
+        shopId,
+        months,
+        deviceCount,
+        ratePerDevice: MONTHLY_RATE_PER_DEVICE,
+        subtotal: bill.subtotal,
+        termDiscountAmount: bill.termDiscountAmount,
+        referralCreditUsed: bill.referralCreditUsed,
+        totalPayable: bill.totalPayable,
+        paymentMethod,
+        trxId: submittedTrxId,
+        status: 'pending' as const,
+        createdAt,
+      };
+      return json(
+        {
+          invoice,
+          shop,
+          summary: await buildSummaryD1(env.DB, shopId),
+          pendingApproval: true,
+          message: 'আপনার পেমেন্ট TrxID জমা হয়েছে! অ্যাডমিন যাচাই করার সাথে সাথে আপনার প্ল্যান সক্রিয় হয়ে যাবে।',
+        },
+        202,
+      );
+    }
+
+    const trxId = `OZL${randomHexToken(4).toUpperCase()}`;
     const newReferral = Math.max(0, shop.referralBalance - bill.referralCreditUsed);
     const currentEnd = Math.max(Date.now(), new Date(shop.subscriptionEndsAt).getTime());
     const newEnd = addSubscriptionMonths(currentEnd, months);

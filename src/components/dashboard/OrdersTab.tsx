@@ -491,8 +491,19 @@ export function OrdersTab({
                         </div>
                         <div className="text-[12px] text-[#111318]/60">
                           {order.paymentMethod === 'bkash' ? 'বিকাশ' : 'ক্যাশ'} ·{' '}
-                          {order.paymentStatus === 'paid' ? 'পরিশোধিত' : 'বাকি'}
+                          {order.paymentStatus === 'paid' ? (
+                            <span className="text-emerald-700 font-semibold">পরিশোধিত</span>
+                          ) : order.paymentMethod === 'bkash' ? (
+                            <span className="text-[#b45309] font-semibold">যাচাই বাকি</span>
+                          ) : (
+                            'বাকি'
+                          )}
                         </div>
+                        {order.paymentMethod === 'bkash' && order.bkashTrxId && (
+                          <div className="text-[11px] font-mono text-[#e11d74] font-semibold mt-0.5">
+                            Trx: {order.bkashTrxId}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
@@ -501,7 +512,11 @@ export function OrdersTab({
                               type="button"
                               onClick={() => handleMarkPaid(order.id)}
                               className="p-1.5 rounded-md border border-[#111318]/15 text-emerald-700 hover:bg-emerald-50 cursor-pointer"
-                              title="ক্যাশ পরিশোধিত চিহ্নিত করুন"
+                              title={
+                                order.paymentMethod === 'bkash'
+                                  ? 'বিকাশ TrxID যাচাই করে পরিশোধিত চিহ্নিত করুন'
+                                  : 'ক্যাশ পরিশোধিত চিহ্নিত করুন'
+                              }
                               aria-label={`টোকেন #${order.tokenNumber} পরিশোধিত চিহ্নিত করুন`}
                             >
                               <Banknote className="w-4 h-4" />

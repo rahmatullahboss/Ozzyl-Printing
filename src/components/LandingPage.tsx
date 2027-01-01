@@ -527,7 +527,7 @@ export function LandingPage({
             <div className="bg-white border-2 border-[#0f1f1b] rounded-2xl p-5 space-y-3 offset-shadow-pine-sm">
               <div className="flex items-start gap-2.5 text-[14px] font-bold text-[#0f1f1b]">
                 <Lock className="w-4 h-4 text-[#0d7a5f] shrink-0 mt-0.5" />
-                <span>Ozzyl Printing Windows App (v1.0.0)</span>
+                <span>Ozzyl Printing Windows App (v2.0.1)</span>
               </div>
               <p className="text-[13px] leading-[1.6] text-[#4b5b56] m-0">
                 এক ক্লিকে ডাউনলোড করে চালু করলেই সবকিছু নিজে থেকে ইনস্টল হয়ে যাবে। চালু করে প্রিন্টার যুক্ত করতে সক্রিয় সাবস্ক্রিপশন ও পেয়ারিং কোড লাগবে।
@@ -537,7 +537,7 @@ export function LandingPage({
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-[15px] font-semibold text-white bg-[#0d7a5f] hover:bg-[#095f4a] rounded-md transition-colors"
               >
                 <Download className="w-4 h-4" />
-                <span>Windows অ্যাপ ডাউনলোড (v1.0.0)</span>
+                <span>Windows অ্যাপ ডাউনলোড (v2.0.1)</span>
               </a>
               <p className="text-[12px] text-[#4b5b56] text-center m-0">
                 Windows 10/11 (৬৪-বিট) · ডাউনলোড সম্পূর্ণ ফ্রি
