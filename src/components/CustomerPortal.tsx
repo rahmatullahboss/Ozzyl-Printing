@@ -64,7 +64,7 @@ export function CustomerPortal({
   shopSlug,
   initialOrderId = null,
   onBackHome,
-  onOpenDashboard: _onOpenDashboard,
+  onOpenDashboard,
   onSelectShop,
 }: CustomerPortalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -461,13 +461,15 @@ export function CustomerPortal({
                 >
                   আরেকটি ফাইল পাঠান
                 </button>
-                <button
-                  type="button"
-                  onClick={onOpenDashboard}
-                  className="px-5 py-3 bg-white border border-[#111318]/20 text-[#111318] font-semibold rounded-md hover:bg-[#f3f4f6] cursor-pointer"
-                >
-                  দোকান ড্যাশবোর্ডে দেখুন
-                </button>
+                {shop.slug === 'demo-print' && (
+                  <button
+                    type="button"
+                    onClick={onOpenDashboard}
+                    className="px-5 py-3 bg-white border border-[#111318]/20 text-[#111318] font-semibold rounded-md hover:bg-[#f3f4f6] cursor-pointer"
+                  >
+                    দোকান ড্যাশবোর্ডে দেখুন (ডেমো)
+                  </button>
+                )}
               </div>
             </div>
           </div>
