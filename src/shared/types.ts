@@ -243,3 +243,38 @@ export interface DashboardSummary {
   subscriptionStatus: SubscriptionStatus;
   subscriptionActive: boolean;
 }
+
+export interface PlatformPaymentSettings {
+  bkashNumber: string;
+  bkashType: string;
+  nagadNumber: string;
+  nagadType: string;
+  supportWhatsapp: string;
+  paymentNote: string;
+}
+
+export interface AdminShopSummary {
+  id: string;
+  slug: string;
+  name: string;
+  ownerName: string;
+  ownerEmail: string;
+  phone: string;
+  address: string;
+  subscriptionStatus: SubscriptionStatus;
+  subscriptionActive: boolean;
+  daysRemaining: number;
+  trialEndsAt: string;
+  subscriptionEndsAt: string;
+  licensedDevices: number;
+  activePrinters: number;
+  onlineComputers: number;
+  totalOrders: number;
+  createdAt: string;
+}
+
+export interface AdminInvoiceEntry extends BillingInvoice {
+  shopName: string;
+  shopSlug: string;
+  shopPhone: string;
+}

@@ -22,6 +22,7 @@ import type {
   BillingInvoice,
   DashboardSummary,
   PairingCode,
+  PlatformPaymentSettings,
   PrintOrder,
   Shop,
   ShopSettingsPatch,
@@ -75,6 +76,7 @@ export function ShopDashboard({
     trialEndsAt: string;
     subscriptionEndsAt: string;
     invoices: BillingInvoice[];
+    platformPayment?: PlatformPaymentSettings;
   } | null>(null);
   const [billingError, setBillingError] = useState('');
   const [liveToast, setLiveToast] = useState<string | null>(null);
@@ -105,6 +107,7 @@ export function ShopDashboard({
         trialEndsAt: billingRes.trialEndsAt,
         subscriptionEndsAt: billingRes.subscriptionEndsAt,
         invoices: billingRes.invoices,
+        platformPayment: billingRes.platformPayment,
       });
       setBillingError('');
       return ordersRes.orders;
@@ -573,6 +576,7 @@ export function ShopDashboard({
                 trialEndsAt={billing.trialEndsAt}
                 subscriptionEndsAt={billing.subscriptionEndsAt}
                 invoices={billing.invoices}
+                platformPayment={billing.platformPayment}
                 onRefresh={refreshAll}
               />
             ) : billingError ? (

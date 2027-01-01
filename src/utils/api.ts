@@ -1,10 +1,13 @@
 import type {
+  AdminInvoiceEntry,
+  AdminShopSummary,
   AgentActivityLog,
   AgentComputer,
   BillingInvoice,
   DashboardSummary,
   PairingCode,
   PaperSize,
+  PlatformPaymentSettings,
   PrintOrder,
   Shop,
   ShopSettingsPatch,
@@ -209,6 +212,7 @@ export const api = {
       trialEndsAt: string;
       subscriptionEndsAt: string;
       invoices: BillingInvoice[];
+      platformPayment?: PlatformPaymentSettings;
     }>(`/api/shop/${shopId}/billing`),
 
   payBilling: (
@@ -236,5 +240,68 @@ export const api = {
     requestJson<{ shop: Shop; summary: DashboardSummary }>(
       `/api/shop/${shopId}/billing/simulate-expiry`,
       { method: 'POST' },
+    ),
+
+  // Super Admin Panel APIs
+  adminLogin: (password: string) =>
+    requestJson<{ ok: boolean }>('/api/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+
+  adminLogout: () =>
+    requestJson<{ ok: boolean }>('/api/admin/logout', { method: 'POST' }),
+
+  adminGetOverview: () =>
+    requestJson<{
+      stats: {
+        totalShops: number;
+        activeShops: number;
+        expiredShops: number;
+        pendingInvoicesCount: number;
+        totalRevenue: number;
+        pendingRevenue: number;
+      };
+      shops: AdminShopSummary[];
+      invoices: AdminInvoiceEntry[];
+      settings: PlatformPaymentSettings;
+    }>('/api/admin/overview'),
+
+  adminUpdateSettings: (payload: Partial<PlatformPaymentSettings>) =>
+    requestJson<{ ok: boolean; settings: PlatformPaymentSettings }>('/api/admin/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  adminApproveInvoice: (invoiceId: string) =>
+    requestJson<{ ok: boolean; invoice: BillingInvoice; shop: Shop }>(
+      `/api/admin/invoices/${encodeURIComponent(invoiceId)}/approve`,
+      { method: 'POST' },
+    ),
+
+  adminRejectInvoice: (invoiceId: string) =>
+    requestJson<{ ok: boolean; deletedId: string }>(
+      `/api/admin/invoices/${encodeURIComponent(invoiceId)}/reject`,
+      { method: 'POST' },
+    ),
+
+  adminUpdateShopSubscription: (
+    shopId: string,
+    payload: {
+      status?: 'active' | 'inactive';
+      addMonths?: number;
+      licensedDevices?: number;
+      subscriptionEndsAt?: string;
+    },
+  ) =>
+    requestJson<{ ok: boolean; shop: Shop }>(
+      `/api/admin/shops/${encodeURIComponent(shopId)}/subscription`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
+
+  adminResetShopPassword: (shopId: string, newPassword: string) =>
+    requestJson<{ ok: boolean; shopId: string }>(
+      `/api/admin/shops/${encodeURIComponent(shopId)}/reset-password`,
+      { method: 'POST', body: JSON.stringify({ newPassword }) },
     ),
 };

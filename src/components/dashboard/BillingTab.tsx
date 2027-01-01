@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Clock, Lock, Minus, Plus, ShieldCheck } from 'lucide-react';
+import { Check, Clock, Copy, Lock, Minus, Plus, ShieldCheck } from 'lucide-react';
 import {
   MONTHLY_RATE_PER_DEVICE,
   calculateSubscriptionBill,
   formatBdt,
   toBnDigits,
 } from '../../shared/mudronCore.ts';
-import type { BillingInvoice, SubscriptionStatus } from '../../shared/types.ts';
+import type { BillingInvoice, PlatformPaymentSettings, SubscriptionStatus } from '../../shared/types.ts';
 import { api } from '../../utils/api.ts';
 
 interface BillingTabProps {
@@ -20,6 +20,7 @@ interface BillingTabProps {
   trialEndsAt: string;
   subscriptionEndsAt: string;
   invoices: BillingInvoice[];
+  platformPayment?: PlatformPaymentSettings;
   onRefresh: () => void;
 }
 
@@ -34,6 +35,7 @@ export function BillingTab({
   trialEndsAt,
   subscriptionEndsAt,
   invoices,
+  platformPayment,
   onRefresh,
 }: BillingTabProps) {
   const [deviceCount, setDeviceCount] = useState(Math.max(1, licensedDevices, activePrinters));
@@ -41,8 +43,21 @@ export function BillingTab({
   const [applyReferral, setApplyReferral] = useState(referralBalance > 0);
   const [paymentMethod, setPaymentMethod] = useState<'bkash' | 'nagad' | 'card'>('bkash');
   const [trxIdInput, setTrxIdInput] = useState('');
+  const [copiedNum, setCopiedNum] = useState(false);
   const [paying, setPaying] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'error' | 'warning'; text: string } | null>(null);
+
+  const activePayNumber =
+    paymentMethod === 'nagad'
+      ? platformPayment?.nagadNumber || '01739-416661'
+      : platformPayment?.bkashNumber || '01739-416661';
+  const activePayType =
+    paymentMethod === 'nagad'
+      ? platformPayment?.nagadType || 'Personal (Send Money)'
+      : platformPayment?.bkashType || 'Personal (Send Money)';
+  const payNote =
+    platformPayment?.paymentNote ||
+    'উপরের নম্বরে Send Money করার পর সঠিক TrxID নিচে লিখে রিকোয়েস্ট পাঠান। অ্যাডমিন যাচাই করে অনুমোদন করলে আপনার প্ল্যান চালু হয়ে যাবে।';
 
   useEffect(() => {
     setDeviceCount((prev) => Math.max(prev, Math.max(1, licensedDevices, activePrinters)));
@@ -344,9 +359,28 @@ export function BillingTab({
             )}
             {!isDemoShop && (
               <div className="p-3.5 rounded-lg bg-[#ecf7f3] border border-[#0d7a5f]/25 space-y-2.5 text-[13px]">
-                <div className="font-bold text-[#0f1f1b]">ম্যানুয়াল পেমেন্ট নির্দেশনা</div>
-                <p className="m-0 text-[#4b5b56] leading-relaxed">
-                  <strong>01739-416661</strong> নম্বরে ({paymentMethod === 'nagad' ? 'নগদ' : 'বিকাশ'} Personal) <strong>{formatBdt(bill.totalPayable)}</strong> Send Money করে নিচে TrxID দিন। যাচাইয়ের পর প্ল্যান চালু হবে।
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-bold text-[#0f1f1b]">
+                    {paymentMethod === 'nagad' ? 'নগদ' : 'বিকাশ'} পেমেন্ট নম্বর ({activePayType})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(activePayNumber.replace(/[^0-9+]/g, '')).catch(() => {});
+                      setCopiedNum(true);
+                      setTimeout(() => setCopiedNum(false), 1800);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold bg-white border border-[#0d7a5f]/30 text-[#0d7a5f] rounded cursor-pointer hover:bg-[#d1fae5]"
+                  >
+                    {copiedNum ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedNum ? 'কপি হয়েছে' : 'নম্বর কপি'}</span>
+                  </button>
+                </div>
+                <div className="font-mono text-[18px] font-extrabold text-[#0f1f1b] tracking-wide bg-white px-3 py-2 rounded-md border border-[#0d7a5f]/20 text-center">
+                  {activePayNumber}
+                </div>
+                <p className="m-0 text-[#4b5b56] text-[12px] leading-relaxed">
+                  <strong>{formatBdt(bill.totalPayable)}</strong> পাঠিয়ে নিচে TrxID দিন। {payNote}
                 </p>
                 <input
                   type="text"

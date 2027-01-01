@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Shop } from './shared/types.ts';
 import { api } from './utils/api.ts';
+import { AdminPanel } from './components/AdminPanel.tsx';
 import { CustomerPortal } from './components/CustomerPortal.tsx';
 import { GuidePage } from './components/GuidePage.tsx';
 import { LandingPage } from './components/LandingPage.tsx';
@@ -11,7 +12,7 @@ import { PublicFooter } from './components/PublicFooter.tsx';
 import { PublicHeader, type PublicRoute } from './components/PublicHeader.tsx';
 import { ShopDashboard } from './components/ShopDashboard.tsx';
 
-type AppView = 'public' | 'dashboard' | 'customer';
+type AppView = 'public' | 'dashboard' | 'customer' | 'admin';
 
 const DEMO_SLUG = 'demo-print';
 
@@ -29,6 +30,11 @@ export default function App() {
     const autostart = params.get('autostart');
     const shopParam = params.get('shop') || DEMO_SLUG;
     const orderParam = params.get('order');
+
+    if (v === 'admin' || window.location.pathname === '/admin') {
+      setView('admin');
+      return;
+    }
 
     if (v === 'customer') {
       setCustomerSlug(shopParam);
@@ -97,6 +103,17 @@ export default function App() {
     }
     setLoginOpen(true);
   };
+
+  if (view === 'admin') {
+    return (
+      <AdminPanel
+        onBackHome={() => {
+          window.history.replaceState({}, '', '/');
+          handlePublicNavigate('home');
+        }}
+      />
+    );
+  }
 
   if (view === 'customer') {
     return (

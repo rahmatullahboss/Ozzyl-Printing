@@ -69,6 +69,66 @@ import { buildZipArchiveWeb } from './zip.ts';
 
 const SESSION_TTL_MS = 7 * 86_400_000;
 const SESSION_COOKIE_NAME = 'ozzyl_session';
+const ADMIN_COOKIE_NAME = 'ozzyl_admin_session';
+
+const DEFAULT_PLATFORM_SETTINGS = {
+  bkashNumber: '01739-416661',
+  bkashType: 'Personal (Send Money)',
+  nagadNumber: '01739-416661',
+  nagadType: 'Personal (Send Money)',
+  supportWhatsapp: '8801739416661',
+  paymentNote:
+    'উপরের নম্বরে Send Money করার পর সঠিক TrxID নিচে লিখে রিকোয়েস্ট পাঠান। অ্যাডমিন যাচাই করে অনুমোদন করলে আপনার প্ল্যান চালু হয়ে যাবে।',
+};
+
+function buildAdminCookie(req: Request, value: string, maxAgeSeconds: number): string {
+  const isHttps = new URL(req.url).protocol === 'https:';
+  const secure = isHttps ? '; Secure' : '';
+  return `${ADMIN_COOKIE_NAME}=${encodeURIComponent(value)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}${secure}`;
+}
+
+async function computeAdminCookieToken(secret: string): Promise<string> {
+  return sha256Hex(`ozzyl-admin:${secret}`);
+}
+
+async function requireAdminAuth(req: Request, env: WorkerEnv): Promise<{ ok: true } | { response: Response }> {
+  if (!env.ADMIN_SECRET) {
+    return { response: json({ error: 'ADMIN_SECRET কনফিগার করা হয়নি।' }, 503) };
+  }
+  const bearer = extractBearerToken(req);
+  if (bearer && timingSafeEqualStr(bearer, env.ADMIN_SECRET)) {
+    return { ok: true };
+  }
+  const cookieVal = parseCookie(req, ADMIN_COOKIE_NAME);
+  if (cookieVal) {
+    const expected = await computeAdminCookieToken(env.ADMIN_SECRET);
+    if (timingSafeEqualStr(cookieVal, expected)) {
+      return { ok: true };
+    }
+  }
+  return { response: json({ error: 'অ্যাডমিন লগইন প্রয়োজন।' }, 401) };
+}
+
+async function getPlatformPaymentSettings(env: WorkerEnv) {
+  const merged = {
+    ...DEFAULT_PLATFORM_SETTINGS,
+    supportWhatsapp: env.SUPPORT_WHATSAPP || DEFAULT_PLATFORM_SETTINGS.supportWhatsapp,
+  };
+  try {
+    const res = await env.DB.prepare('SELECT key, value FROM platform_settings').all<{ key: string; value: string }>();
+    for (const row of res.results) {
+      if (row.key === 'bkash_number' && row.value.trim()) merged.bkashNumber = row.value.trim();
+      if (row.key === 'bkash_type' && row.value.trim()) merged.bkashType = row.value.trim();
+      if (row.key === 'nagad_number' && row.value.trim()) merged.nagadNumber = row.value.trim();
+      if (row.key === 'nagad_type' && row.value.trim()) merged.nagadType = row.value.trim();
+      if (row.key === 'support_whatsapp' && row.value.trim()) merged.supportWhatsapp = row.value.trim();
+      if (row.key === 'payment_note' && row.value.trim()) merged.paymentNote = row.value.trim();
+    }
+  } catch {
+    // Table may not exist yet in fresh local dev DB — return defaults safely
+  }
+  return merged;
+}
 
 function parseCookie(req: Request, name: string): string {
   const raw = req.headers.get('cookie') || '';
@@ -576,15 +636,207 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
     });
   }
 
-  const adminResetPwMatch = path.match(/^\/api\/admin\/shops\/([^/]+)\/reset-password$/);
-  if (method === 'POST' && adminResetPwMatch) {
+  // === Super Admin Panel Endpoints ===
+  if (method === 'POST' && path === '/api/admin/login') {
     if (!env.ADMIN_SECRET) {
       return json({ error: 'ADMIN_SECRET কনফিগার করা হয়নি।' }, 503);
     }
-    const token = extractBearerToken(req);
-    if (!token || !timingSafeEqualStr(token, env.ADMIN_SECRET)) {
-      return json({ error: 'অ্যাডমিন অনুমোদন সঠিক নয়।' }, 401);
+    const body = await readJson<{ password?: string }>(req);
+    const password = body.password?.trim() ?? '';
+    if (!password || !timingSafeEqualStr(password, env.ADMIN_SECRET)) {
+      return json({ error: 'অ্যাডমিন পাসওয়ার্ড সঠিক নয়।' }, 401);
     }
+    const cookieVal = await computeAdminCookieToken(env.ADMIN_SECRET);
+    return json({ ok: true }, 200, {
+      'Set-Cookie': buildAdminCookie(req, cookieVal, Math.floor(SESSION_TTL_MS / 1000)),
+    });
+  }
+
+  if (method === 'POST' && path === '/api/admin/logout') {
+    return json({ ok: true }, 200, {
+      'Set-Cookie': buildAdminCookie(req, '', 0),
+    });
+  }
+
+  if (method === 'GET' && path === '/api/admin/overview') {
+    const adminAuth = await requireAdminAuth(req, env);
+    if ('response' in adminAuth) return adminAuth.response;
+
+    const [shopsRes, invRes, prtRes, compRes, ordRes, settings] = await Promise.all([
+      env.DB.prepare('SELECT * FROM shops ORDER BY created_at DESC').all<Parameters<typeof mapShopRow>[0]>(),
+      env.DB.prepare(
+        `SELECT i.*, s.name AS shop_name, s.slug AS shop_slug, s.phone AS shop_phone
+         FROM invoices i
+         JOIN shops s ON s.id = i.shop_id
+         ORDER BY CASE WHEN i.status = 'pending' THEN 0 ELSE 1 END, i.created_at DESC
+         LIMIT 150`,
+      ).all<
+        Parameters<typeof mapInvoiceRow>[0] & {
+          shop_name: string;
+          shop_slug: string;
+          shop_phone: string;
+        }
+      >(),
+      env.DB.prepare('SELECT shop_id, COUNT(*) AS cnt FROM printers WHERE enabled = 1 GROUP BY shop_id').all<{
+        shop_id: string;
+        cnt: number;
+      }>(),
+      env.DB.prepare('SELECT shop_id, COUNT(*) AS cnt FROM computers WHERE online = 1 GROUP BY shop_id').all<{
+        shop_id: string;
+        cnt: number;
+      }>(),
+      env.DB.prepare('SELECT shop_id, COUNT(*) AS cnt FROM orders GROUP BY shop_id').all<{
+        shop_id: string;
+        cnt: number;
+      }>(),
+      getPlatformPaymentSettings(env),
+    ]);
+
+    const prtMap = new Map(prtRes.results.map((r) => [r.shop_id, Number(r.cnt)]));
+    const compMap = new Map(compRes.results.map((r) => [r.shop_id, Number(r.cnt)]));
+    const ordMap = new Map(ordRes.results.map((r) => [r.shop_id, Number(r.cnt)]));
+
+    const shops = shopsRes.results.map((row) => {
+      const shop = mapShopRow(row);
+      const access = evaluateSubscriptionAccess(shop);
+      return {
+        id: shop.id,
+        slug: shop.slug,
+        name: shop.name,
+        ownerName: shop.ownerName,
+        ownerEmail: shop.ownerEmail,
+        phone: shop.phone,
+        address: shop.address,
+        subscriptionStatus: access.status,
+        subscriptionActive: access.active,
+        daysRemaining: access.daysRemaining,
+        trialEndsAt: shop.trialEndsAt,
+        subscriptionEndsAt: shop.subscriptionEndsAt,
+        licensedDevices: shop.licensedDevices,
+        activePrinters: prtMap.get(shop.id) ?? 0,
+        onlineComputers: compMap.get(shop.id) ?? 0,
+        totalOrders: ordMap.get(shop.id) ?? 0,
+        createdAt: shop.createdAt,
+      };
+    });
+
+    const invoices = invRes.results.map((row) => ({
+      ...mapInvoiceRow(row),
+      shopName: row.shop_name,
+      shopSlug: row.shop_slug,
+      shopPhone: row.shop_phone,
+    }));
+
+    const pendingInvoices = invoices.filter((i) => i.status === 'pending');
+    const paidInvoices = invoices.filter((i) => i.status === 'paid');
+
+    return json({
+      stats: {
+        totalShops: shops.length,
+        activeShops: shops.filter((s) => s.subscriptionActive).length,
+        expiredShops: shops.filter((s) => !s.subscriptionActive).length,
+        pendingInvoicesCount: pendingInvoices.length,
+        totalRevenue: paidInvoices.reduce((sum, i) => sum + i.totalPayable, 0),
+        pendingRevenue: pendingInvoices.reduce((sum, i) => sum + i.totalPayable, 0),
+      },
+      shops,
+      invoices,
+      settings,
+    });
+  }
+
+  if (method === 'PATCH' && path === '/api/admin/settings') {
+    const adminAuth = await requireAdminAuth(req, env);
+    if ('response' in adminAuth) return adminAuth.response;
+
+    const body = await readJson<{
+      bkashNumber?: string;
+      bkashType?: string;
+      nagadNumber?: string;
+      nagadType?: string;
+      supportWhatsapp?: string;
+      paymentNote?: string;
+    }>(req);
+
+    const now = new Date().toISOString();
+    const pairs: Array<[string, string]> = [];
+    if (typeof body.bkashNumber === 'string') pairs.push(['bkash_number', body.bkashNumber.trim()]);
+    if (typeof body.bkashType === 'string') pairs.push(['bkash_type', body.bkashType.trim()]);
+    if (typeof body.nagadNumber === 'string') pairs.push(['nagad_number', body.nagadNumber.trim()]);
+    if (typeof body.nagadType === 'string') pairs.push(['nagad_type', body.nagadType.trim()]);
+    if (typeof body.supportWhatsapp === 'string') pairs.push(['support_whatsapp', body.supportWhatsapp.trim()]);
+    if (typeof body.paymentNote === 'string') pairs.push(['payment_note', body.paymentNote.trim()]);
+
+    if (pairs.length > 0) {
+      await env.DB.batch(
+        pairs.map(([k, v]) =>
+          env.DB.prepare(
+            'INSERT INTO platform_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+          ).bind(k, v, now),
+        ),
+      );
+    }
+    return json({ ok: true, settings: await getPlatformPaymentSettings(env) });
+  }
+
+  const adminSubMatch = path.match(/^\/api\/admin\/shops\/([^/]+)\/subscription$/);
+  if (method === 'PATCH' && adminSubMatch) {
+    const adminAuth = await requireAdminAuth(req, env);
+    if ('response' in adminAuth) return adminAuth.response;
+
+    const shopId = adminSubMatch[1];
+    const shopRow = await getShopRowById(env.DB, shopId);
+    if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
+    const shop = mapShopRow(shopRow);
+
+    const body = await readJson<{
+      status?: 'active' | 'inactive';
+      addMonths?: number;
+      licensedDevices?: number;
+      subscriptionEndsAt?: string;
+    }>(req);
+
+    const nextStatus = body.status === 'inactive' ? 'inactive' : 'active';
+    const nextDevices =
+      typeof body.licensedDevices === 'number' && Number.isFinite(body.licensedDevices)
+        ? Math.max(1, Math.min(200, Math.floor(body.licensedDevices)))
+        : shop.licensedDevices;
+
+    let nextEndsAt = shop.subscriptionEndsAt;
+    if (typeof body.subscriptionEndsAt === 'string' && !Number.isNaN(Date.parse(body.subscriptionEndsAt))) {
+      nextEndsAt = new Date(body.subscriptionEndsAt).toISOString();
+    } else if (typeof body.addMonths === 'number' && body.addMonths > 0) {
+      const base = Math.max(Date.now(), new Date(shop.subscriptionEndsAt).getTime());
+      nextEndsAt = addSubscriptionMonths(base, Math.min(36, Math.floor(body.addMonths)));
+    } else if (nextStatus === 'active' && new Date(shop.subscriptionEndsAt).getTime() <= Date.now()) {
+      nextEndsAt = addSubscriptionMonths(Date.now(), 1);
+    }
+
+    await env.DB.prepare(
+      'UPDATE shops SET subscription_status = ?, licensed_devices = ?, subscription_ends_at = ? WHERE id = ?',
+    )
+      .bind(nextStatus, nextDevices, nextEndsAt, shopId)
+      .run();
+
+    await appendAgentLogD1(env.DB, {
+      shopId,
+      hostname: 'ADMIN',
+      level: nextStatus === 'active' ? 'success' : 'info',
+      message:
+        nextStatus === 'active'
+          ? `অ্যাডমিন প্যানেল থেকে সাবস্ক্রিপশন সক্রিয় করা হয়েছে (${nextDevices} ডিভাইস · মেয়াদ ${nextEndsAt.slice(0, 10)})।`
+          : 'অ্যাডমিন প্যানেল থেকে সাবস্ক্রিপশন সাময়িকভাবে বন্ধ করা হয়েছে।',
+    });
+
+    const updated = await getShopRowById(env.DB, shopId);
+    return json({ ok: true, shop: mapShopRow(updated!) });
+  }
+
+  const adminResetPwMatch = path.match(/^\/api\/admin\/shops\/([^/]+)\/reset-password$/);
+  if (method === 'POST' && adminResetPwMatch) {
+    const adminAuth = await requireAdminAuth(req, env);
+    if ('response' in adminAuth) return adminAuth.response;
+
     const shopId = adminResetPwMatch[1];
     const shopRow = await getShopRowById(env.DB, shopId);
     if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
@@ -613,13 +865,9 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
 
   const adminApproveInvMatch = path.match(/^\/api\/admin\/invoices\/([^/]+)\/approve$/);
   if (method === 'POST' && adminApproveInvMatch) {
-    if (!env.ADMIN_SECRET) {
-      return json({ error: 'ADMIN_SECRET কনফিগার করা হয়নি।' }, 503);
-    }
-    const token = extractBearerToken(req);
-    if (!token || !timingSafeEqualStr(token, env.ADMIN_SECRET)) {
-      return json({ error: 'অ্যাডমিন অনুমোদন সঠিক নয়।' }, 401);
-    }
+    const adminAuth = await requireAdminAuth(req, env);
+    if ('response' in adminAuth) return adminAuth.response;
+
     const invoiceId = adminApproveInvMatch[1];
     const invRow = await env.DB.prepare('SELECT * FROM invoices WHERE id = ? LIMIT 1')
       .bind(invoiceId)
@@ -655,6 +903,30 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       invoice: { ...mapInvoiceRow(invRow), status: 'paid' as const },
       shop: mapShopRow(updatedShop!),
     });
+  }
+
+  const adminRejectInvMatch = path.match(/^\/api\/admin\/invoices\/([^/]+)\/reject$/);
+  if (method === 'POST' && adminRejectInvMatch) {
+    const adminAuth = await requireAdminAuth(req, env);
+    if ('response' in adminAuth) return adminAuth.response;
+
+    const invoiceId = adminRejectInvMatch[1];
+    const invRow = await env.DB.prepare('SELECT * FROM invoices WHERE id = ? LIMIT 1')
+      .bind(invoiceId)
+      .first<Parameters<typeof mapInvoiceRow>[0]>();
+    if (!invRow) return json({ error: 'ইনভয়েস পাওয়া যায়নি।' }, 404);
+    if (invRow.status !== 'pending') {
+      return json({ error: 'কেবল যাচাইাধীন (pending) ইনভয়েস বাতিল করা যাবে।' }, 409);
+    }
+
+    await env.DB.prepare("DELETE FROM invoices WHERE id = ? AND status = 'pending'").bind(invoiceId).run();
+    await appendAgentLogD1(env.DB, {
+      shopId: invRow.shop_id,
+      hostname: 'BILLING',
+      level: 'error',
+      message: `পেমেন্ট রিকোয়েস্ট বাতিল করা হয়েছে (TrxID ${invRow.trx_id} যাচাই হয়নি)।`,
+    });
+    return json({ ok: true, deletedId: invoiceId });
   }
 
   if (method === 'POST' && path === '/api/auth/logout') {
@@ -1758,13 +2030,14 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
     const shopRow = await getShopRowById(env.DB, shopId);
     if (!shopRow) return json({ error: 'দোকান পাওয়া যায়নি।' }, 404);
     const shop = mapShopRow(shopRow);
-    const [invRes, prtCntRes] = await Promise.all([
+    const [invRes, prtCntRes, platformPayment] = await Promise.all([
       env.DB.prepare('SELECT * FROM invoices WHERE shop_id = ? ORDER BY created_at DESC')
         .bind(shopId)
         .all<Parameters<typeof mapInvoiceRow>[0]>(),
       env.DB.prepare('SELECT COUNT(*) AS cnt FROM printers WHERE shop_id = ? AND enabled = 1')
         .bind(shopId)
         .first<{ cnt: number }>(),
+      getPlatformPaymentSettings(env),
     ]);
     const access = evaluateSubscriptionAccess(shop);
     return json({
@@ -1777,6 +2050,7 @@ async function handleApi(req: Request, env: WorkerEnv, url: URL): Promise<Respon
       trialEndsAt: shop.trialEndsAt,
       subscriptionEndsAt: shop.subscriptionEndsAt,
       invoices: invRes.results.map(mapInvoiceRow),
+      platformPayment,
     });
   }
 
