@@ -14,8 +14,13 @@
     <Product>Ozzyl Printing</Product>
     <Company>Ozzyl</Company>
     <Description>Ozzyl Printing Desktop Software &amp; Background Print Engine</Description>
+    <ApplicationIcon>ozzyl-printing.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="ozzyl-printing.png" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />

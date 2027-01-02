@@ -698,20 +698,53 @@ internal sealed class MainForm : Form
         return text.Length > 63 ? text[..60] + "..." : text;
     }
 
-    private static Icon CreateBrandIcon(Color bgColor)
+    private static Icon CreateBrandIcon(Color statusColor)
     {
         try
         {
             using var bmp = new Bitmap(32, 32);
             using var g = Graphics.FromImage(bmp);
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.Clear(Color.Transparent);
 
-            using var bgBrush = new SolidBrush(bgColor);
-            g.FillEllipse(bgBrush, 1, 1, 30, 30);
+            var drawnLogo = false;
+            var asm = typeof(MainForm).Assembly;
+            var resName = asm.GetManifestResourceNames()
+                .FirstOrDefault(n => n.EndsWith("ozzyl-printing.png", StringComparison.OrdinalIgnoreCase));
+            if (resName != null)
+            {
+                using var stream = asm.GetManifestResourceStream(resName);
+                if (stream != null)
+                {
+                    using var logoImg = Image.FromStream(stream);
+                    using var path = new GraphicsPath();
+                    path.AddArc(1, 1, 10, 10, 180, 90);
+                    path.AddArc(21, 1, 10, 10, 270, 90);
+                    path.AddArc(21, 21, 10, 10, 0, 90);
+                    path.AddArc(1, 21, 10, 10, 90, 90);
+                    path.CloseFigure();
+                    g.SetClip(path);
+                    g.DrawImage(logoImg, 1, 1, 30, 30);
+                    g.ResetClip();
+                    drawnLogo = true;
+                }
+            }
 
-            using var pen = new Pen(Color.White, 3.2f);
-            g.DrawEllipse(pen, 8, 8, 16, 16);
+            if (!drawnLogo)
+            {
+                using var bgBrush = new SolidBrush(statusColor);
+                g.FillEllipse(bgBrush, 1, 1, 30, 30);
+                using var pen = new Pen(Color.White, 3.2f);
+                g.DrawEllipse(pen, 8, 8, 16, 16);
+            }
+            else
+            {
+                using var ringBrush = new SolidBrush(Color.White);
+                g.FillEllipse(ringBrush, 20, 20, 12, 12);
+                using var dotBrush = new SolidBrush(statusColor);
+                g.FillEllipse(dotBrush, 22, 22, 8, 8);
+            }
 
             var hIcon = bmp.GetHicon();
             try
